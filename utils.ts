@@ -808,6 +808,90 @@ let cachedForumNodeCol: 'nodeId' | 'node_id' | null = null;
 
 const escapeLikePattern = (val: string): string => val.replace(/[%_\\]/g, '\\$&');
 
+const dedupeRowsById = (rows: any[]): any[] => {
+  const map = new Map<string, any>();
+  rows.forEach((r, idx) => {
+    if (r && r.id !== undefined && r.id !== null) {
+      map.set(String(r.id), r);
+    } else if (r) {
+      map.set(`__idx_${idx}_${JSON.stringify(r)}`, r);
+    }
+  });
+  return Array.from(map.values());
+};
+
+const escapeQuotedLike = (val: string): string =>
+  escapeLikePattern(val).replace(/"/g, '\\"');
+
+/**
+ * Tự động phân trang theo từng cụm 1000 dòng để vượt qua giới hạn mặc định 1000 rows của Supabase PostgREST.
+ */
+export const fetchAllPaginated = async <T = any>(
+  buildQuery: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>,
+  pageSize = 1000
+): Promise<{ data: T[] | null; error: any }> => {
+  const allRows: T[] = [];
+  let from = 0;
+
+  while (true) {
+    const to = from + pageSize - 1;
+    const { data, error } = await buildQuery(from, to);
+    if (error) {
+      return allRows.length > 0 ? { data: dedupeRowsById(allRows), error: null } : { data: null, error };
+    }
+    const batch = data || [];
+    allRows.push(...batch);
+    if (batch.length < pageSize) {
+      return { data: dedupeRowsById(allRows), error: null };
+    }
+    from += pageSize;
+  }
+};
+
+/**
+ * Tải đầy đủ study_logs (không bị cắt ở mốc 1000 dòng của Supabase).
+ */
+export const fetchStudyLogsPaginated = async (
+  supabaseClient: any,
+  filter?: { studentIds?: string[]; studentId?: string; nodeId?: string }
+): Promise<{ data: any[] | null; error: any }> => {
+  const columns = 'id, student_id, node_id, type, duration';
+
+  if (filter?.studentIds) {
+    const ids = Array.from(new Set(filter.studentIds.filter(Boolean)));
+    if (ids.length === 0) return { data: [], error: null };
+
+    const chunks: string[][] = [];
+    for (let i = 0; i < ids.length; i += 200) {
+      chunks.push(ids.slice(i, i + 200));
+    }
+
+    const chunkResults = await Promise.all(
+      chunks.map((chunk) =>
+        fetchAllPaginated((from, to) =>
+          supabaseClient
+            .from('study_logs')
+            .select(columns)
+            .in('student_id', chunk)
+            .order('id', { ascending: true })
+            .range(from, to)
+        )
+      )
+    );
+
+    const firstError = chunkResults.find((r) => r.error)?.error || null;
+    const merged = dedupeRowsById(chunkResults.flatMap((r) => r.data || []));
+    return { data: merged, error: merged.length > 0 ? null : firstError };
+  }
+
+  return await fetchAllPaginated((from, to) => {
+    let q = supabaseClient.from('study_logs').select(columns);
+    if (filter?.studentId) q = q.eq('student_id', filter.studentId);
+    if (filter?.nodeId) q = q.eq('node_id', filter.nodeId);
+    return q.order('id', { ascending: true }).range(from, to);
+  });
+};
+
 export const fetchForumCommentsByNode = async (
   supabaseClient: any,
   nodeId: string
@@ -815,13 +899,17 @@ export const fetchForumCommentsByNode = async (
   const firstCol: 'nodeId' | 'node_id' = cachedForumNodeCol || 'nodeId';
   const secondCol: 'nodeId' | 'node_id' = firstCol === 'nodeId' ? 'node_id' : 'nodeId';
 
-  const res1 = await supabaseClient.from('forum_comments').select('*').eq(firstCol, nodeId);
+  const res1 = await fetchAllPaginated((from, to) =>
+    supabaseClient.from('forum_comments').select('*').eq(firstCol, nodeId).order('id', { ascending: true }).range(from, to)
+  );
   if (!res1.error) {
     cachedForumNodeCol = firstCol;
     return res1;
   }
 
-  const res2 = await supabaseClient.from('forum_comments').select('*').eq(secondCol, nodeId);
+  const res2 = await fetchAllPaginated((from, to) =>
+    supabaseClient.from('forum_comments').select('*').eq(secondCol, nodeId).order('id', { ascending: true }).range(from, to)
+  );
   if (!res2.error) {
     cachedForumNodeCol = secondCol;
     return res2;
@@ -840,21 +928,23 @@ export const fetchForumCommentsByPrefix = async (
   const firstCol: 'nodeId' | 'node_id' = cachedForumNodeCol || 'nodeId';
   const secondCol: 'nodeId' | 'node_id' = firstCol === 'nodeId' ? 'node_id' : 'nodeId';
 
-  const runQuery = async (col: 'nodeId' | 'node_id') => {
-    let q = supabaseClient.from('forum_comments').select('*').like(col, pattern);
-    if (extraOrGradeFilter?.gradeId) {
-      q = q.or(`grade_id.eq.${extraOrGradeFilter.gradeId},grade_id.is.null`);
-    }
-    return await q;
+  const runQuery = async (col: 'nodeId' | 'node_id', withGrade: boolean) => {
+    return await fetchAllPaginated((from, to) => {
+      let q = supabaseClient.from('forum_comments').select('*').like(col, pattern);
+      if (withGrade && extraOrGradeFilter?.gradeId) {
+        q = q.or(`grade_id.eq.${extraOrGradeFilter.gradeId},grade_id.is.null`);
+      }
+      return q.order('id', { ascending: true }).range(from, to);
+    });
   };
 
-  let res = await runQuery(firstCol);
+  let res = await runQuery(firstCol, Boolean(extraOrGradeFilter?.gradeId));
   if (!res.error) {
     cachedForumNodeCol = firstCol;
     return res;
   }
 
-  res = await runQuery(secondCol);
+  res = await runQuery(secondCol, Boolean(extraOrGradeFilter?.gradeId));
   if (!res.error) {
     cachedForumNodeCol = secondCol;
     return res;
@@ -862,12 +952,12 @@ export const fetchForumCommentsByPrefix = async (
 
   // Fallback without grade_id filter in case schema lacks grade_id
   if (extraOrGradeFilter?.gradeId) {
-    const noGrade1 = await supabaseClient.from('forum_comments').select('*').like(firstCol, pattern);
+    const noGrade1 = await runQuery(firstCol, false);
     if (!noGrade1.error) {
       cachedForumNodeCol = firstCol;
       return noGrade1;
     }
-    const noGrade2 = await supabaseClient.from('forum_comments').select('*').like(secondCol, pattern);
+    const noGrade2 = await runQuery(secondCol, false);
     if (!noGrade2.error) {
       cachedForumNodeCol = secondCol;
       return noGrade2;
@@ -889,11 +979,13 @@ export const fetchForumCommentsByPrefixes = async (
     prefixes.map((p) => `${col}.like.${escapeLikePattern(p)}%`).join(',');
 
   const runQuery = async (col: 'nodeId' | 'node_id', withGrade: boolean) => {
-    let q = supabaseClient.from('forum_comments').select('*').or(buildOr(col));
-    if (withGrade && selectedGrade) {
-      q = q.or(`grade_id.eq.${selectedGrade},grade_id.is.null`);
-    }
-    return await q;
+    return await fetchAllPaginated((from, to) => {
+      let q = supabaseClient.from('forum_comments').select('*').or(buildOr(col));
+      if (withGrade && selectedGrade) {
+        q = q.or(`grade_id.eq.${selectedGrade},grade_id.is.null`);
+      }
+      return q.order('id', { ascending: true }).range(from, to);
+    });
   };
 
   let res = await runQuery(firstCol, true);
@@ -942,15 +1034,17 @@ export const fetchQuizPracticeCommentsForStudent = async (
   if (contentClauses.length > 0) {
     const contentOr = contentClauses.join(',');
     const runFiltered = async (col: 'nodeId' | 'node_id', withGrade: boolean) => {
-      let q = supabaseClient
-        .from('forum_comments')
-        .select('*')
-        .like(col, pattern)
-        .or(contentOr);
-      if (withGrade && gradeId) {
-        q = q.or(`grade_id.eq.${gradeId},grade_id.is.null`);
-      }
-      return await q;
+      return await fetchAllPaginated((from, to) => {
+        let q = supabaseClient
+          .from('forum_comments')
+          .select('*')
+          .like(col, pattern)
+          .or(contentOr);
+        if (withGrade && gradeId) {
+          q = q.or(`grade_id.eq.${gradeId},grade_id.is.null`);
+        }
+        return q.order('id', { ascending: true }).range(from, to);
+      });
     };
 
     const r1 = await runFiltered(firstCol, Boolean(gradeId));
@@ -980,19 +1074,6 @@ export const fetchQuizPracticeCommentsForStudent = async (
   return await fetchForumCommentsByPrefix(supabaseClient, 'quiz_practice_', { gradeId });
 };
 
-const dedupeRowsById = (rows: any[]): any[] => {
-  const map = new Map<string, any>();
-  rows.forEach((r) => {
-    if (r && r.id !== undefined && r.id !== null) {
-      map.set(String(r.id), r);
-    }
-  });
-  return Array.from(map.values());
-};
-
-const escapeQuotedLike = (val: string): string =>
-  escapeLikePattern(val).replace(/"/g, '\\"');
-
 /**
  * Dành cho chế độ Học sinh / Khách khi mở BTVN của 1 bài học cụ thể:
  * Chỉ tải câu hỏi của giáo viên, bài làm của chính học sinh đó, bài công khai mẫu, và phản hồi thuộc các bài đó.
@@ -1017,12 +1098,16 @@ export const fetchHomeworkForLessonStudent = async (
     if (studentTag) {
       rootOrParts.push(`author.ilike."%${escapeQuotedLike(studentTag)}%"`);
     }
-    const rootRes = await applyGrade(
-      supabaseClient
-        .from('forum_comments')
-        .select('*')
-        .eq(col, homeworkNodeId)
-        .or(rootOrParts.join(','))
+    const rootRes = await fetchAllPaginated((from, to) =>
+      applyGrade(
+        supabaseClient
+          .from('forum_comments')
+          .select('*')
+          .eq(col, homeworkNodeId)
+          .or(rootOrParts.join(','))
+      )
+        .order('id', { ascending: true })
+        .range(from, to)
     );
     if (rootRes.error) return { data: null, error: rootRes.error };
 
@@ -1031,12 +1116,16 @@ export const fetchHomeworkForLessonStudent = async (
     if (studentTag) {
       ansOrParts.push(`author.ilike."%${escapeQuotedLike(studentTag)}%"`);
     }
-    const ansRes = await applyGrade(
-      supabaseClient
-        .from('forum_comments')
-        .select('*')
-        .like(col, ansPattern)
-        .or(ansOrParts.join(','))
+    const ansRes = await fetchAllPaginated((from, to) =>
+      applyGrade(
+        supabaseClient
+          .from('forum_comments')
+          .select('*')
+          .like(col, ansPattern)
+          .or(ansOrParts.join(','))
+      )
+        .order('id', { ascending: true })
+        .range(from, to)
     );
     if (ansRes.error) return { data: null, error: ansRes.error };
 
@@ -1052,10 +1141,14 @@ export const fetchHomeworkForLessonStudent = async (
     );
 
     if (feedbackNodeIds.length > 0) {
-      const fbRes = await supabaseClient
-        .from('forum_comments')
-        .select('*')
-        .in(col, feedbackNodeIds);
+      const fbRes = await fetchAllPaginated((from, to) =>
+        supabaseClient
+          .from('forum_comments')
+          .select('*')
+          .in(col, feedbackNodeIds)
+          .order('id', { ascending: true })
+          .range(from, to)
+      );
       if (!fbRes.error && fbRes.data) {
         return { data: dedupeRowsById([...combined, ...fbRes.data]), error: null };
       }
@@ -1111,22 +1204,30 @@ export const fetchTaskHomeworkForStudent = async (
     if (studentTag) {
       rootOrParts.push(`author.ilike."%${escapeQuotedLike(studentTag)}%"`);
     }
-    const rootRes = await supabaseClient
-      .from('forum_comments')
-      .select('*')
-      .eq(col, homeworkNodeId)
-      .or(rootOrParts.join(','));
+    const rootRes = await fetchAllPaginated((from, to) =>
+      supabaseClient
+        .from('forum_comments')
+        .select('*')
+        .eq(col, homeworkNodeId)
+        .or(rootOrParts.join(','))
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
     if (rootRes.error) return { data: null, error: rootRes.error };
 
     if (!studentTag) {
       return { data: rootRes.data || [], error: null };
     }
 
-    const ansRes = await supabaseClient
-      .from('forum_comments')
-      .select('*')
-      .like(col, ansPattern)
-      .ilike('author', `%${escapeLikePattern(studentTag)}%`);
+    const ansRes = await fetchAllPaginated((from, to) =>
+      supabaseClient
+        .from('forum_comments')
+        .select('*')
+        .like(col, ansPattern)
+        .ilike('author', `%${escapeLikePattern(studentTag)}%`)
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
     if (ansRes.error) return { data: null, error: ansRes.error };
 
     return {
@@ -1170,24 +1271,32 @@ export const fetchStudentSpaceComments = async (
       withGrade && selectedGrade ? q.or(`grade_id.eq.${selectedGrade},grade_id.is.null`) : q;
 
     // 1. Câu hỏi BTVN của giáo viên trong khối
-    const questionsPromise = applyGrade(
-      supabaseClient
-        .from('forum_comments')
-        .select('*')
-        .like(col, 'homework\\_%')
-        .not(col, 'like', '%\\_ans\\_%')
-        .not(col, 'like', '%\\_feedback\\_%')
-        .or('author.is.null,author.not.like."%[%"')
+    const questionsPromise = fetchAllPaginated((from, to) =>
+      applyGrade(
+        supabaseClient
+          .from('forum_comments')
+          .select('*')
+          .like(col, 'homework\\_%')
+          .not(col, 'like', '%\\_ans\\_%')
+          .not(col, 'like', '%\\_feedback\\_%')
+          .or('author.is.null,author.not.like."%[%"')
+      )
+        .order('id', { ascending: true })
+        .range(from, to)
     );
 
     // 2. Bài nộp BTVN của chính học sinh này
     const answersPromise = studentTag
-      ? applyGrade(
-          supabaseClient
-            .from('forum_comments')
-            .select('*')
-            .like(col, 'homework\\_%\\_ans\\_%')
-            .ilike('author', `%${escapeLikePattern(studentTag)}%`)
+      ? fetchAllPaginated((from, to) =>
+          applyGrade(
+            supabaseClient
+              .from('forum_comments')
+              .select('*')
+              .like(col, 'homework\\_%\\_ans\\_%')
+              .ilike('author', `%${escapeLikePattern(studentTag)}%`)
+          )
+            .order('id', { ascending: true })
+            .range(from, to)
         )
       : Promise.resolve({ data: [], error: null });
 
@@ -1213,10 +1322,14 @@ export const fetchStudentSpaceComments = async (
 
     let feedbackRows: any[] = [];
     if (feedbackNodeIds.length > 0) {
-      const fbRes = await supabaseClient
-        .from('forum_comments')
-        .select('*')
-        .in(col, feedbackNodeIds);
+      const fbRes = await fetchAllPaginated((from, to) =>
+        supabaseClient
+          .from('forum_comments')
+          .select('*')
+          .in(col, feedbackNodeIds)
+          .order('id', { ascending: true })
+          .range(from, to)
+      );
       if (!fbRes.error && fbRes.data) {
         feedbackRows = fbRes.data;
       }
