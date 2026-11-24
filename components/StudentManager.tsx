@@ -37,6 +37,8 @@ import {
   parseQuizPracticeRecords,
   getStudentQuizPracticeStats,
   fetchForumCommentsByPrefixes,
+  fetchAllPaginated,
+  fetchStudyLogsPaginated,
 } from '../utils';
 
 interface StudentManagerProps {
@@ -149,11 +151,15 @@ const StudentManager: React.FC<StudentManagerProps> = ({
   const fetchData = async () => {
     setLoading(true);
     try {
-      const studentsRes = await supabase
-        .from('students')
-        .select('*')
-        .eq('grade_id', gradeId)
-        .order('name');
+      const studentsRes = await fetchAllPaginated((from, to) =>
+        supabase
+          .from('students')
+          .select('*')
+          .eq('grade_id', gradeId)
+          .order('name')
+          .order('id', { ascending: true })
+          .range(from, to)
+      );
 
       if (studentsRes.error) throw studentsRes.error;
       const gradeStudentsList = studentsRes.data || [];
@@ -162,22 +168,29 @@ const StudentManager: React.FC<StudentManagerProps> = ({
       const studentIds = gradeStudentsList.map((s: any) => s.id).filter(Boolean);
 
       const fetchTasksByGrade = async () => {
-        const res = await supabase
-          .from('lesson_tasks')
-          .select('*')
-          .or(`grade_id.eq.${gradeId},grade_id.is.null`);
+        const res = await fetchAllPaginated((from, to) =>
+          supabase
+            .from('lesson_tasks')
+            .select('*')
+            .or(`grade_id.eq.${gradeId},grade_id.is.null`)
+            .order('id', { ascending: true })
+            .range(from, to)
+        );
         if (res.error) {
-          return await supabase.from('lesson_tasks').select('*');
+          return await fetchAllPaginated((from, to) =>
+            supabase
+              .from('lesson_tasks')
+              .select('*')
+              .order('id', { ascending: true })
+              .range(from, to)
+          );
         }
         return res;
       };
 
       const fetchLogsByStudents = async () => {
         if (studentIds.length === 0) return { data: [], error: null };
-        if (studentIds.length <= 500) {
-          return await supabase.from('study_logs').select('*').in('student_id', studentIds);
-        }
-        return await supabase.from('study_logs').select('*');
+        return await fetchStudyLogsPaginated(supabase, { studentIds });
       };
 
       const [tasksRes, logsRes, commentsRes] = await Promise.all([
@@ -1451,7 +1464,7 @@ const StudentManager: React.FC<StudentManagerProps> = ({
                             <span>{item.matCompleted ? '✓ Đạt' : 'Chưa đạt'}</span>
                           </div>
                           <p className="text-xs font-bold">
-                            Đã đọc: {Math.floor(item.matTimeSec / 60)}p / Yêu cầu: {item.matRequiredMin}p
+                            Đã đọc: {Math.floor(item.matTimeSec / 60)}p {item.matTimeSec % 60}s / Yêu cầu: {item.matRequiredMin}p
                           </p>
                         </div>
 
@@ -1464,7 +1477,7 @@ const StudentManager: React.FC<StudentManagerProps> = ({
                             <span>{item.flashCompleted ? '✓ Đạt' : 'Chưa đạt'}</span>
                           </div>
                           <p className="text-xs font-bold">
-                            Đã lướt: {Math.floor(item.flashTimeSec / 60)}p / Yêu cầu: {item.flashRequiredMin}p
+                            Đã lướt: {Math.floor(item.flashTimeSec / 60)}p {item.flashTimeSec % 60}s / Yêu cầu: {item.flashRequiredMin}p
                           </p>
                         </div>
 
