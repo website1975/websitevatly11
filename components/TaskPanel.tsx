@@ -4,7 +4,7 @@ import { ClipboardCheck, Clock, CheckCircle2, AlertCircle, Loader2, Search, X, U
 import { supabase } from '../supabaseClient';
 import { LessonTask, StudyLog, Student } from '../types';
 import { ConfirmModal, ToastNotification, ConfirmState, ToastState } from './CustomDialog';
-import { extractClassCode, isTaskAssignedToStudent, evaluateStudentHomeworkStatus, fetchForumCommentsByPrefix, fetchTaskHomeworkForStudent } from '../utils';
+import { extractClassCode, isTaskAssignedToStudent, evaluateStudentHomeworkStatus, fetchForumCommentsByPrefix, fetchTaskHomeworkForStudent, fetchAllPaginated, fetchStudyLogsPaginated } from '../utils';
 
 interface TaskPanelProps {
   nodeId: string;
@@ -125,13 +125,15 @@ const TaskPanel: React.FC<TaskPanelProps> = ({ nodeId, student, isAdmin, themeCo
       const requireHw = task?.requireHomework || false;
       const isTaskExpired = checkIsExpired(task?.endDate);
 
-      const { data: students } = await supabase.from('students').select('*').eq('grade_id', gradeId);
+      const { data: students } = await fetchAllPaginated((from, to) =>
+        supabase.from('students').select('*').eq('grade_id', gradeId).order('id', { ascending: true }).range(from, to)
+      );
       if (!students) return;
 
       // Only evaluate students who are assigned to THIS task
       const assignedStudents = students.filter(s => isTaskAssignedToStudent(task, s));
 
-      const { data: allLogs } = await supabase.from('study_logs').select('*').eq('node_id', nodeId);
+      const { data: allLogs } = await fetchStudyLogsPaginated(supabase, { nodeId });
       const { data: allHw } = await fetchForumCommentsByPrefix(supabase, `homework_${nodeId}`);
 
       const homeworkNodeId = `homework_${nodeId}`;
@@ -142,11 +144,11 @@ const TaskPanel: React.FC<TaskPanelProps> = ({ nodeId, student, isAdmin, themeCo
       
       const processed = assignedStudents.map(s => {
         const studentLogs = allLogs?.filter(l => l.student_id === s.id) || [];
-        const matSec = studentLogs.filter(l => l.type === 'material').reduce((acc, curr) => acc + curr.duration, 0);
-        const flashSec = studentLogs.filter(l => l.type === 'flashcard').reduce((acc, curr) => acc + curr.duration, 0);
+        const matSec = studentLogs.filter(l => l.type === 'material' || !l.type).reduce((acc, curr) => acc + (curr.duration || 0), 0);
+        const flashSec = studentLogs.filter(l => l.type === 'flashcard').reduce((acc, curr) => acc + (curr.duration || 0), 0);
         
-        const matCompleted = (matSec / 60) >= minMat;
-        const flashCompleted = (flashSec / 60) >= minFlash;
+        const matCompleted = minMat <= 0 || (matSec / 60) >= minMat;
+        const flashCompleted = minFlash <= 0 || (flashSec / 60) >= minFlash;
 
         const hwEval = evaluateStudentHomeworkStatus(nodeId, s, relevantHw, requireHw);
         const hwCompleted = hwEval.hwCompleted;
@@ -418,12 +420,7 @@ const TaskPanel: React.FC<TaskPanelProps> = ({ nodeId, student, isAdmin, themeCo
 
       // Fetch study logs for this student and node
       if (student) {
-        const { data: logData } = await supabase
-          .from('study_logs')
-          .select('*')
-          .eq('student_id', student.id)
-          .eq('node_id', nodeId);
-        
+        const { data: logData } = await fetchStudyLogsPaginated(supabase, { studentId: student.id, nodeId });
         if (logData) setLogs(logData);
       }
 
@@ -651,8 +648,8 @@ const TaskPanel: React.FC<TaskPanelProps> = ({ nodeId, student, isAdmin, themeCo
 
   const calculateTotalTime = (type: 'material' | 'flashcard' | 'quiz') => {
     return logs
-      .filter(l => l.type === type)
-      .reduce((acc, curr) => acc + curr.duration, 0);
+      .filter(l => (type === 'material' ? (l.type === 'material' || !l.type) : l.type === type))
+      .reduce((acc, curr) => acc + (curr.duration || 0), 0);
   };
 
   if (loading) {
