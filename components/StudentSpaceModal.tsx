@@ -51,6 +51,8 @@ import {
   getEffectiveEcosystemApps,
   requestStudentSsoUrl,
   fetchStudentSpaceComments,
+  fetchAllPaginated,
+  fetchStudyLogsPaginated,
 } from '../utils';
 
 const customUrlTransform = (url: string) => {
@@ -207,11 +209,8 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
       if (commentsError) throw commentsError;
       setRawComments(commentsData || []);
 
-      // 2. Fetch study logs của chính học sinh này
-      const { data: logsData, error: logsError } = await supabase
-        .from('study_logs')
-        .select('*')
-        .eq('student_id', student.id);
+      // 2. Fetch study logs của chính học sinh này (phân trang đầy đủ)
+      const { data: logsData, error: logsError } = await fetchStudyLogsPaginated(supabase, { studentId: student.id });
       if (!logsError) {
         setStudyLogs(logsData || []);
       }
@@ -219,10 +218,21 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
       // 3. Fetch lesson_tasks theo khối lớp đang chọn (có fallback nếu bảng thiếu cột grade_id)
       try {
         let taskRes = selectedGrade
-          ? await supabase.from('lesson_tasks').select('*').or(`grade_id.eq.${selectedGrade},grade_id.is.null`)
-          : await supabase.from('lesson_tasks').select('*');
+          ? await fetchAllPaginated((from, to) =>
+              supabase
+                .from('lesson_tasks')
+                .select('*')
+                .or(`grade_id.eq.${selectedGrade},grade_id.is.null`)
+                .order('id', { ascending: true })
+                .range(from, to)
+            )
+          : await fetchAllPaginated((from, to) =>
+              supabase.from('lesson_tasks').select('*').order('id', { ascending: true }).range(from, to)
+            );
         if (taskRes.error && selectedGrade) {
-          taskRes = await supabase.from('lesson_tasks').select('*');
+          taskRes = await fetchAllPaginated((from, to) =>
+            supabase.from('lesson_tasks').select('*').order('id', { ascending: true }).range(from, to)
+          );
         }
         if (taskRes.data) {
           setLessonTasks(taskRes.data);
