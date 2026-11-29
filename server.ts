@@ -27,7 +27,7 @@ async function startServer() {
   });
 
   app.post('/api/sso/token', async (req: Request, res: Response) => {
-    const { studentId, targetApp } = req.body || {};
+    const { studentId, targetApp, lessonId, lessonTitle } = req.body || {};
     if (!studentId || typeof studentId !== 'string') {
       res.status(400).json({ error: 'Thiếu studentId.' });
       return;
@@ -52,6 +52,8 @@ async function startServer() {
         fullName: String(student.full_name || student.name || '').trim(),
         grade: Number(student.grade_id || 11),
         targetApp: typeof targetApp === 'string' ? targetApp : undefined,
+        lessonId: typeof lessonId === 'string' && lessonId.trim() ? lessonId.trim() : undefined,
+        lessonTitle: typeof lessonTitle === 'string' && lessonTitle.trim() ? lessonTitle.trim() : undefined,
       });
 
       res.json({ token, user: payload });
@@ -185,6 +187,177 @@ async function startServer() {
       });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'Lỗi đồng bộ mật khẩu.' });
+    }
+  });
+
+  app.post('/api/sso/exam-result', async (req: Request, res: Response) => {
+    const syncProof = typeof req.body?.syncProof === 'string' ? req.body.syncProof.trim() : '';
+    const ssoToken = typeof req.body?.ssoToken === 'string' ? req.body.ssoToken.trim() : '';
+    const proofData = syncProof ? verifySyncProof(syncProof) : null;
+    const ssoData = ssoToken ? verifySsoToken(ssoToken) : null;
+    const authUser = proofData || ssoData;
+
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Phiên xác thực SSO không hợp lệ hoặc đã hết hạn.' });
+      return;
+    }
+
+    const cleanExamId = String(req.body?.examId || '').trim().slice(0, 120);
+    if (!cleanExamId) {
+      res.status(400).json({ ok: false, error: 'Thiếu examId.' });
+      return;
+    }
+
+    const rawScore = Number(req.body?.score);
+    const rawTotal = Number(req.body?.totalQuestions);
+    const rawCorrect = Number(req.body?.correctAnswers);
+    if (!Number.isFinite(rawScore) || !Number.isFinite(rawTotal) || rawTotal < 0 || !Number.isFinite(rawCorrect) || rawCorrect < 0) {
+      res.status(400).json({ ok: false, error: 'Điểm số hoặc số câu hỏi không hợp lệ.' });
+      return;
+    }
+
+    const score = Math.round(Math.min(10, Math.max(0, rawScore)) * 100) / 100;
+    const totalQuestions = Math.round(rawTotal);
+    const correctAnswers = Math.min(totalQuestions, Math.max(0, Math.round(rawCorrect)));
+    const durationSeconds = Number.isFinite(Number(req.body?.durationSeconds))
+      ? Math.max(0, Math.min(86400, Math.round(Number(req.body.durationSeconds))))
+      : 0;
+
+    let submittedAt = new Date().toISOString();
+    if (typeof req.body?.submittedAt === 'string' && req.body.submittedAt.trim()) {
+      const parsedDate = new Date(req.body.submittedAt);
+      if (!Number.isNaN(parsedDate.getTime())) {
+        submittedAt = parsedDate.toISOString();
+      }
+    }
+
+    const cleanExamTitle = String(req.body?.examTitle || cleanExamId).trim().slice(0, 240);
+    const cleanLessonId = String(req.body?.lessonId || ssoData?.lessonId || '').trim().slice(0, 120);
+    const cleanLessonTitle = String(req.body?.lessonTitle || ssoData?.lessonTitle || '').trim().slice(0, 240);
+    const cleanSourceApp = String(req.body?.sourceApp || 'Giáo Án Số').trim().slice(0, 80);
+    const cleanExamUrl = typeof req.body?.examUrl === 'string' ? req.body.examUrl.trim().slice(0, 400) : '';
+
+    try {
+      const supabase = getServerSupabase();
+      let student: any = null;
+
+      if (authUser.studentId) {
+        const { data } = await supabase
+          .from('students')
+          .select('id, name, full_name, grade_id')
+          .eq('id', authUser.studentId)
+          .maybeSingle();
+        student = data;
+      }
+
+      if (!student && authUser.username) {
+        const escapedUser = authUser.username.replace(/[%_\\]/g, '\\$&');
+        const { data: rows } = await supabase
+          .from('students')
+          .select('id, name, full_name, grade_id')
+          .ilike('name', escapedUser)
+          .limit(1);
+        student = Array.isArray(rows) ? rows[0] : null;
+      }
+
+      if (!student) {
+        res.status(404).json({ ok: false, error: 'Không tìm thấy học sinh tương ứng trên Website Học Tập.' });
+        return;
+      }
+
+      const targetNodeId = `external_exam_${cleanExamId}`;
+      const studentIdStr = String(student.id);
+      const studentCodeStr = String(student.name || authUser.username).trim();
+      const studentFullName = String(student.full_name || studentCodeStr).trim();
+      const gradeVal = student.grade_id ?? ssoData?.grade ?? null;
+
+      let existingRes = await supabase
+        .from('forum_comments')
+        .select('id, content')
+        .eq('nodeId', targetNodeId)
+        .ilike('content', `%${studentIdStr}%`);
+      if (existingRes.error) {
+        existingRes = await supabase
+          .from('forum_comments')
+          .select('id, content')
+          .eq('node_id', targetNodeId)
+          .ilike('content', `%${studentIdStr}%`);
+      }
+      if (!existingRes.error && Array.isArray(existingRes.data)) {
+        const isDup = existingRes.data.some((row: any) => {
+          const contentStr = String(row?.content || '');
+          return contentStr.includes(`"examId":"${cleanExamId}"`) && contentStr.includes(`"submittedAt":"${submittedAt}"`);
+        });
+        if (isDup) {
+          res.json({ ok: true, deduplicated: true });
+          return;
+        }
+      }
+
+      const recordPayload = {
+        studentId: studentIdStr,
+        studentCode: studentCodeStr,
+        studentName: studentFullName,
+        examId: cleanExamId,
+        examTitle: cleanExamTitle,
+        lessonId: cleanLessonId,
+        lessonTitle: cleanLessonTitle,
+        gradeId: gradeVal,
+        score,
+        correctAnswers,
+        totalQuestions,
+        durationSeconds,
+        submittedAt,
+        sourceApp: cleanSourceApp,
+        ...(cleanExamUrl ? { examUrl: cleanExamUrl } : {}),
+      };
+
+      const content = `<!--external_exam_stat:${JSON.stringify(recordPayload)}-->\nĐề luyện (${cleanSourceApp}): ${cleanExamTitle} — Điểm ${score.toFixed(1)}/10 (${correctAnswers}/${totalQuestions} câu)`;
+      const authorName = student.full_name ? `[${studentCodeStr}] ${studentFullName}` : `[${studentCodeStr}]`;
+
+      let insertRes = await supabase.from('forum_comments').insert([{
+        nodeId: targetNodeId,
+        author: authorName,
+        content,
+        isAdmin: false,
+        createdAt: submittedAt,
+        grade_id: gradeVal,
+      }]);
+      if (insertRes.error) {
+        insertRes = await supabase.from('forum_comments').insert([{
+          node_id: targetNodeId,
+          author: authorName,
+          content,
+          is_admin: false,
+          created_at: submittedAt,
+          grade_id: gradeVal,
+        }]);
+      }
+      if (insertRes.error) {
+        insertRes = await supabase.from('forum_comments').insert([{
+          nodeId: targetNodeId,
+          author: authorName,
+          content,
+          grade_id: gradeVal,
+        }]);
+      }
+      if (insertRes.error) {
+        insertRes = await supabase.from('forum_comments').insert([{
+          node_id: targetNodeId,
+          author: authorName,
+          content,
+          grade_id: gradeVal,
+        }]);
+      }
+
+      if (insertRes.error) {
+        res.status(500).json({ ok: false, error: insertRes.error.message || 'Không thể lưu kết quả bài làm.' });
+        return;
+      }
+
+      res.json({ ok: true, message: 'Đã lưu kết quả bài làm vào Góc học tập!', record: recordPayload });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Lỗi máy chủ khi lưu kết quả bài làm.' });
     }
   });
 
