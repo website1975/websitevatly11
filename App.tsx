@@ -633,14 +633,17 @@ const MainView: React.FC<{
     const rawNodeUrl = selectedNode?.url || '';
     setResolvedNodeUrl(rawNodeUrl);
     if (rawNodeUrl && currentStudent && !currentStudent.is_guest && isEcosystemAppUrl(rawNodeUrl, data.ecosystemApps)) {
-      requestStudentSsoUrl(rawNodeUrl, currentStudent, data.ecosystemApps).then((url) => {
+      requestStudentSsoUrl(rawNodeUrl, currentStudent, data.ecosystemApps, {
+        lessonId: selectedNode?.id,
+        lessonTitle: selectedNode?.title,
+      }).then((url) => {
         if (active && url) setResolvedNodeUrl(url);
       });
     }
     return () => {
       active = false;
     };
-  }, [selectedNode?.url, data.ecosystemApps, currentStudent?.id, currentStudent?.is_guest]);
+  }, [selectedNode?.id, selectedNode?.title, selectedNode?.url, data.ecosystemApps, currentStudent?.id, currentStudent?.is_guest]);
 
   // Study Tracking Logic
   useEffect(() => {
@@ -1608,6 +1611,8 @@ const MainView: React.FC<{
                           themeColor={themeColor}
                           student={currentStudent}
                           ecosystemApps={data.ecosystemApps}
+                          lessonId={selectedNode.id}
+                          lessonTitle={selectedNode.title}
                           className="w-full h-full"
                         />
                       ) : (
@@ -1704,6 +1709,8 @@ const MainView: React.FC<{
           themeColor={themeColor}
           student={currentStudent}
           ecosystemApps={data.ecosystemApps}
+          lessonId={selectedNode?.id}
+          lessonTitle={selectedNode?.title}
           onClose={() => setResourceModal(null)}
         />
       )}
