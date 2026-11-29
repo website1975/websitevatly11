@@ -104,6 +104,8 @@ interface MediaViewerProps {
   className?: string;
   student?: Student | null;
   ecosystemApps?: EcosystemApp[];
+  lessonId?: string;
+  lessonTitle?: string;
   onClose?: () => void;
 }
 
@@ -114,6 +116,8 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
   className = 'w-full h-full',
   student,
   ecosystemApps,
+  lessonId,
+  lessonTitle,
   onClose
 }) => {
   const [iframeLoading, setIframeLoading] = useState(true);
@@ -129,7 +133,10 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
     if (!url || !student || student.is_guest || !isEcosystemAppUrl(url, ecosystemApps)) {
       return;
     }
-    requestStudentSsoUrl(url, student, ecosystemApps).then((ssoUrl) => {
+    requestStudentSsoUrl(url, student, ecosystemApps, {
+      lessonId,
+      lessonTitle: lessonTitle || title,
+    }).then((ssoUrl) => {
       if (active && ssoUrl) {
         setResolvedUrl(ssoUrl);
       }
@@ -137,7 +144,7 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
     return () => {
       active = false;
     };
-  }, [url, student?.id, student?.is_guest, ecosystemApps]);
+  }, [url, student?.id, student?.is_guest, ecosystemApps, lessonId, lessonTitle, title]);
 
   const effectiveUrl = resolvedUrl || url;
   const mediaType = detectMediaType(effectiveUrl);
@@ -474,6 +481,8 @@ interface MediaViewerModalProps {
   themeColor?: string;
   student?: Student | null;
   ecosystemApps?: EcosystemApp[];
+  lessonId?: string;
+  lessonTitle?: string;
   onClose: () => void;
 }
 
@@ -483,6 +492,8 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
   themeColor = 'indigo',
   student,
   ecosystemApps,
+  lessonId,
+  lessonTitle,
   onClose
 }) => {
   return (
@@ -494,6 +505,8 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
           themeColor={themeColor}
           student={student}
           ecosystemApps={ecosystemApps}
+          lessonId={lessonId}
+          lessonTitle={lessonTitle}
           onClose={onClose}
           className="w-full h-full"
         />
