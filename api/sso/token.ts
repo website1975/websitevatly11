@@ -44,7 +44,7 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
-  const { studentId, targetApp } = body;
+  const { studentId, targetApp, lessonId, lessonTitle } = body;
   if (!studentId || typeof studentId !== 'string') {
     res.status(400).json({ error: 'Thiếu studentId.' });
     return;
@@ -63,6 +63,9 @@ export default async function handler(req: any, res: any) {
       return;
     }
 
+    const cleanLessonId = typeof lessonId === 'string' && lessonId.trim() ? lessonId.trim() : undefined;
+    const cleanLessonTitle = typeof lessonTitle === 'string' && lessonTitle.trim() ? lessonTitle.trim() : undefined;
+
     const now = Math.floor(Date.now() / 1000);
     const payload = {
       studentId: String(student.id),
@@ -70,6 +73,8 @@ export default async function handler(req: any, res: any) {
       fullName: String(student.full_name || student.name || '').trim(),
       grade: Number(student.grade_id || 11),
       targetApp: typeof targetApp === 'string' ? targetApp : undefined,
+      ...(cleanLessonId ? { lessonId: cleanLessonId } : {}),
+      ...(cleanLessonTitle ? { lessonTitle: cleanLessonTitle } : {}),
       iat: now,
       exp: now + 300,
     };
