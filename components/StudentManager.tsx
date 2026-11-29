@@ -25,7 +25,8 @@ import {
   Calendar,
   Layers,
   FileSpreadsheet,
-  BrainCircuit
+  BrainCircuit,
+  Trophy
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { Student, BookNode, LessonTask } from '../types';
@@ -36,6 +37,9 @@ import {
   evaluateStudentHomeworkStatus,
   parseQuizPracticeRecords,
   getStudentQuizPracticeStats,
+  parseExternalExamRecords,
+  getStudentExternalExamStats,
+  ExternalExamRecord,
   fetchForumCommentsByPrefixes,
   fetchAllPaginated,
   fetchStudyLogsPaginated,
@@ -68,6 +72,11 @@ interface StudentProgressSummary {
   quizAttempts: number;
   quizRate: number;
   quizByLesson: Record<string, { correct: number; total: number; attempts: number }>;
+  externalExamCount: number;
+  externalExamAvgScore: number;
+  externalExamBestScore: number;
+  externalExamRecords: ExternalExamRecord[];
+  externalExamByLesson: Record<string, { examCount: number; latestScore: number; bestScore: number; records: ExternalExamRecord[] }>;
   detailTasks: Array<{
     task: any;
     lesson: BookNode | undefined;
@@ -196,7 +205,7 @@ const StudentManager: React.FC<StudentManagerProps> = ({
       const [tasksRes, logsRes, commentsRes] = await Promise.all([
         fetchTasksByGrade(),
         fetchLogsByStudents(),
-        fetchForumCommentsByPrefixes(supabase, ['homework_', 'quiz_practice_'], gradeId)
+        fetchForumCommentsByPrefixes(supabase, ['homework_', 'quiz_practice_', 'external_exam_'], gradeId)
       ]);
 
       setLessonTasks(tasksRes.data || []);
@@ -327,6 +336,10 @@ const StudentManager: React.FC<StudentManagerProps> = ({
     return parseQuizPracticeRecords(rawComments, gradeId);
   }, [rawComments, gradeId]);
 
+  const externalExamRecords = useMemo(() => {
+    return parseExternalExamRecords(rawComments, gradeId);
+  }, [rawComments, gradeId]);
+
   // Compute comprehensive progress for each student
   const studentsProgressList: StudentProgressSummary[] = useMemo(() => {
     if (!students || students.length === 0) return [];
@@ -436,6 +449,7 @@ const StudentManager: React.FC<StudentManagerProps> = ({
       const incompleteCount = incompleteTasks.length;
       const completionRate = totalAssigned > 0 ? Math.round((completedCount / totalAssigned) * 100) : 0;
       const quizStats = getStudentQuizPracticeStats(quizPracticeRecords, student);
+      const extExamStats = getStudentExternalExamStats(externalExamRecords, student, nodes);
 
       return {
         student,
@@ -456,10 +470,15 @@ const StudentManager: React.FC<StudentManagerProps> = ({
         quizAttempts: quizStats.attemptCount,
         quizRate: quizStats.accuracyRate,
         quizByLesson: quizStats.byLesson,
+        externalExamCount: extExamStats.examCount,
+        externalExamAvgScore: extExamStats.avgScore,
+        externalExamBestScore: extExamStats.bestScore,
+        externalExamRecords: extExamStats.records,
+        externalExamByLesson: extExamStats.byLesson,
         detailTasks
       };
     });
-  }, [students, parsedLessonTasks, studyLogs, rawComments, quizPracticeRecords, gradeId, nodeMap]);
+  }, [students, parsedLessonTasks, studyLogs, rawComments, quizPracticeRecords, externalExamRecords, gradeId, nodeMap, nodes]);
 
   // Filtered students for display
   const filteredStudentsProgress = useMemo(() => {
@@ -588,6 +607,8 @@ const StudentManager: React.FC<StudentManagerProps> = ({
               <th>Rèn luyện (Câu đúng)</th>
               <th>Tổng câu đã luyện</th>
               <th>Tỷ lệ đúng (%)</th>
+              <th>Số đề củng cố</th>
+              <th>Điểm TB đề củng cố</th>
               <th>Tổng thời gian học (phút)</th>
             </tr>
           </thead>
@@ -610,6 +631,8 @@ const StudentManager: React.FC<StudentManagerProps> = ({
           <td class="center completed"><b>${item.quizCorrect}</b></td>
           <td class="center">${item.quizTotal}</td>
           <td class="center">${item.quizRate}%</td>
+          <td class="center">${item.externalExamCount}</td>
+          <td class="center">${item.externalExamCount > 0 ? item.externalExamAvgScore.toFixed(1) : '---'}</td>
           <td class="center">${item.totalStudyMinutes}</td>
         </tr>
       `;
@@ -1053,6 +1076,7 @@ const StudentManager: React.FC<StudentManagerProps> = ({
                           <th className="py-2.5 px-3.5 text-center">Chưa hoàn thành</th>
                           <th className="py-2.5 px-3.5 text-center">Bài tập về nhà</th>
                           <th className="py-2.5 px-3.5 text-center">Rèn luyện (Đúng/Tổng)</th>
+                          <th className="py-2.5 px-3.5 text-center">Đề củng cố (Giáo Án Số)</th>
                           <th className="py-2.5 px-3.5 text-center">Thời gian học</th>
                           <th className="py-2.5 px-3.5 text-center">Thao tác</th>
                         </tr>
@@ -1172,6 +1196,22 @@ const StudentManager: React.FC<StudentManagerProps> = ({
                                   </div>
                                 ) : (
                                   <span className="text-[11px] font-medium text-slate-300">0/0</span>
+                                )}
+                              </td>
+
+                              {/* EXTERNAL EXAM RESULTS (GIÁO ÁN SỐ) */}
+                              <td className="py-2.5 px-3.5 text-center">
+                                {item.externalExamCount > 0 ? (
+                                  <div className="inline-flex flex-col items-center px-3 py-1 rounded-xl bg-sky-50 border border-sky-200/80">
+                                    <span className="text-xs font-black text-sky-700">
+                                      TB {item.externalExamAvgScore.toFixed(1)}/10
+                                    </span>
+                                    <span className="text-[9px] font-bold text-sky-500">
+                                      {item.externalExamCount} đề (Max {item.externalExamBestScore.toFixed(1)})
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="text-[11px] font-medium text-slate-300">--</span>
                                 )}
                               </td>
 
@@ -1373,9 +1413,12 @@ const StudentManager: React.FC<StudentManagerProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center gap-4 text-xs font-semibold text-slate-500">
+              <div className="flex items-center gap-4 text-xs font-semibold text-slate-500 flex-wrap">
                 <span>
                   Rèn luyện Quiz: <strong className="text-violet-700">{selectedStudentDetail.quizCorrect}/{selectedStudentDetail.quizTotal} câu đúng</strong>
+                </span>
+                <span>
+                  Đề củng cố: <strong className="text-sky-700">{selectedStudentDetail.externalExamCount > 0 ? `${selectedStudentDetail.externalExamAvgScore.toFixed(1)}/10 (${selectedStudentDetail.externalExamCount} đề)` : 'Chưa có'}</strong>
                 </span>
                 <span>
                   Tổng thời lượng học: <strong className="text-slate-800">{selectedStudentDetail.totalStudyMinutes} phút</strong>
@@ -1385,6 +1428,35 @@ const StudentManager: React.FC<StudentManagerProps> = ({
 
             {/* Detailed Tasks List */}
             <div className="flex-1 overflow-y-auto p-6 space-y-4 custom-scrollbar bg-slate-50">
+              {selectedStudentDetail.externalExamRecords.length > 0 && (
+                <div className="bg-white p-4 rounded-2xl border border-sky-200/80 shadow-xs space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-sky-100">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-sky-800 flex items-center gap-1.5">
+                      <Trophy size={14} className="text-sky-600" />
+                      Kết quả Đề luyện củng cố & Ôn tập (Giáo Án Số)
+                    </h4>
+                    <span className="text-[11px] font-bold text-sky-700">
+                      {selectedStudentDetail.externalExamCount} bài • TB {selectedStudentDetail.externalExamAvgScore.toFixed(1)}/10
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {selectedStudentDetail.externalExamRecords.map((rec, rIdx) => (
+                      <div key={rec.id || `${rec.examId}_${rIdx}`} className="p-3 rounded-xl bg-sky-50/60 border border-sky-100 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-black text-slate-800 truncate">{rec.examTitle}</p>
+                          <p className="text-[10px] text-slate-500 truncate">
+                            {rec.lessonTitle ? `${rec.lessonTitle} • ` : ''}{rec.correctAnswers}/{rec.totalQuestions} câu • {rec.submittedAt ? new Date(rec.submittedAt).toLocaleString('vi-VN') : ''}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-xs font-black text-sky-700 shrink-0">
+                          {rec.score.toFixed(1)}/10
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {selectedStudentDetail.detailTasks.length === 0 ? (
                 <div className="text-center py-12 text-slate-400">
                   <BookOpen size={36} className="mx-auto text-slate-300 mb-2" />
@@ -1510,10 +1582,15 @@ const StudentManager: React.FC<StudentManagerProps> = ({
                         <span>
                           Thời hạn: {item.task.startDate ? item.task.startDate : 'Từ trước'} → {item.task.endDate ? item.task.endDate : 'Không giới hạn'}
                         </span>
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-3 flex-wrap">
                           {selectedStudentDetail.quizByLesson[item.task.nodeId] && (
                             <span className="px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 font-bold">
                               Rèn luyện Quiz: {selectedStudentDetail.quizByLesson[item.task.nodeId].correct}/{selectedStudentDetail.quizByLesson[item.task.nodeId].total} câu
+                            </span>
+                          )}
+                          {selectedStudentDetail.externalExamByLesson[item.task.nodeId] && (
+                            <span className="px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-200 font-bold">
+                              Đề củng cố: {selectedStudentDetail.externalExamByLesson[item.task.nodeId].bestScore.toFixed(1)}/10 ({selectedStudentDetail.externalExamByLesson[item.task.nodeId].examCount} đề)
                             </span>
                           )}
                           <span className="font-medium text-slate-500">
