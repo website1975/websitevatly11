@@ -16,6 +16,8 @@ export interface SsoTokenPayload {
   fullName: string;
   grade: number;
   targetApp?: string;
+  lessonId?: string;
+  lessonTitle?: string;
   iat: number;
   exp: number;
 }
@@ -51,6 +53,8 @@ export const signSsoToken = (
     fullName: string;
     grade: number;
     targetApp?: string;
+    lessonId?: string;
+    lessonTitle?: string;
   },
   ttlSeconds = 300
 ): { token: string; payload: SsoTokenPayload } => {
@@ -61,6 +65,8 @@ export const signSsoToken = (
     fullName: user.fullName,
     grade: user.grade,
     targetApp: user.targetApp,
+    ...(user.lessonId ? { lessonId: user.lessonId } : {}),
+    ...(user.lessonTitle ? { lessonTitle: user.lessonTitle } : {}),
     iat: now,
     exp: now + ttlSeconds,
   };
