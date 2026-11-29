@@ -30,7 +30,8 @@ import {
   BrainCircuit,
   Globe,
   ExternalLink,
-  Zap
+  Zap,
+  Trophy
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -48,6 +49,8 @@ import {
   evaluateStudentHomeworkStatus,
   parseQuizPracticeRecords,
   getStudentQuizPracticeStats,
+  parseExternalExamRecords,
+  getStudentExternalExamStats,
   getEffectiveEcosystemApps,
   requestStudentSsoUrl,
   fetchStudentSpaceComments,
@@ -646,6 +649,12 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
     return getStudentQuizPracticeStats(records, student);
   }, [rawComments, selectedGrade, student]);
 
+  // External Exam Results (Giáo Án Số - Đề luyện củng cố / Đề ôn tập)
+  const externalExamStats = useMemo(() => {
+    const records = parseExternalExamRecords(rawComments, selectedGrade || student?.grade_id || null);
+    return getStudentExternalExamStats(records, student, data?.nodes);
+  }, [rawComments, selectedGrade, student, data?.nodes]);
+
   // Handle password change
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -840,41 +849,158 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
                   </div>
                 </div>
 
-                {/* 4 STATS CARDS */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
-                  <div className="p-5 rounded-2xl bg-indigo-50/50 border border-indigo-100">
-                    <p className="text-[10px] font-black uppercase text-indigo-600 tracking-widest">Thời lượng học tập ghi nhận</p>
+                {/* 5 STATS CARDS */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 pt-2">
+                  <div className="p-4 rounded-2xl bg-indigo-50/50 border border-indigo-100">
+                    <p className="text-[10px] font-black uppercase text-indigo-600 tracking-widest">Thời lượng học tập</p>
                     <p className="text-2xl font-black text-slate-800 mt-1">{totalStudyMinutes} <span className="text-xs font-bold text-slate-500">phút</span></p>
-                    <p className="text-[11px] text-slate-400 mt-1">Bao gồm đọc học liệu & lướt thẻ flashcards</p>
+                    <p className="text-[11px] text-slate-400 mt-1">Đọc học liệu & flashcards</p>
                   </div>
 
-                  <div className="p-5 rounded-2xl bg-violet-50/60 border border-violet-100">
+                  <div className="p-4 rounded-2xl bg-violet-50/60 border border-violet-100">
                     <p className="text-[10px] font-black uppercase text-violet-600 tracking-widest flex items-center gap-1">
-                      <BrainCircuit size={12} /> Kết quả rèn luyện (Quiz)
+                      <BrainCircuit size={12} /> Luyện Quiz nhanh
                     </p>
                     <p className="text-2xl font-black text-violet-700 mt-1">
                       {quizStats.totalCorrect}/{quizStats.totalAttempted}{' '}
-                      <span className="text-xs font-bold text-violet-500">câu đúng</span>
+                      <span className="text-xs font-bold text-violet-500">câu</span>
                     </p>
                     <p className="text-[11px] text-slate-400 mt-1">
                       {quizStats.totalAttempted > 0
-                        ? `Tỷ lệ đúng ${quizStats.accuracyRate}% (${quizStats.attemptCount} lượt cộng dồn các bài)`
-                        : 'Chưa có lượt luyện tập trắc nghiệm'}
+                        ? `Đúng ${quizStats.accuracyRate}% (${quizStats.attemptCount} lượt)`
+                        : 'Chưa có lượt luyện Quiz'}
                     </p>
                   </div>
 
-                  <div className="p-5 rounded-2xl bg-emerald-50/50 border border-emerald-100">
-                    <p className="text-[10px] font-black uppercase text-emerald-600 tracking-widest">Bài nộp đạt yêu cầu</p>
-                    <p className="text-2xl font-black text-emerald-700 mt-1">{approvedTasks} <span className="text-xs font-bold text-emerald-500">bài</span></p>
-                    <p className="text-[11px] text-slate-400 mt-1">Đã được giáo viên phê duyệt chính thức</p>
+                  <div className="p-4 rounded-2xl bg-sky-50/60 border border-sky-100">
+                    <p className="text-[10px] font-black uppercase text-sky-700 tracking-widest flex items-center gap-1">
+                      <Trophy size={12} /> Đề củng cố / Ôn tập
+                    </p>
+                    <p className="text-2xl font-black text-sky-700 mt-1">
+                      {externalExamStats.examCount > 0 ? externalExamStats.avgScore.toFixed(1) : '---'}{' '}
+                      <span className="text-xs font-bold text-sky-500">
+                        {externalExamStats.examCount > 0 ? '/10 TB' : 'điểm'}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      {externalExamStats.examCount > 0
+                        ? `${externalExamStats.examCount} bài đã nộp (Cao nhất ${externalExamStats.bestScore.toFixed(1)})`
+                        : 'Chưa có bài từ Giáo Án Số'}
+                    </p>
                   </div>
 
-                  <div className="p-5 rounded-2xl bg-amber-50/50 border border-amber-100">
-                    <p className="text-[10px] font-black uppercase text-amber-600 tracking-widest">Bài đang chờ chấm</p>
+                  <div className="p-4 rounded-2xl bg-emerald-50/50 border border-emerald-100">
+                    <p className="text-[10px] font-black uppercase text-emerald-600 tracking-widest">BTVN đạt yêu cầu</p>
+                    <p className="text-2xl font-black text-emerald-700 mt-1">{approvedTasks} <span className="text-xs font-bold text-emerald-500">bài</span></p>
+                    <p className="text-[11px] text-slate-400 mt-1">Đã được giáo viên phê duyệt</p>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-amber-50/50 border border-amber-100">
+                    <p className="text-[10px] font-black uppercase text-amber-600 tracking-widest">BTVN đang chờ chấm</p>
                     <p className="text-2xl font-black text-amber-700 mt-1">{pendingTasks} <span className="text-xs font-bold text-amber-500">bài</span></p>
-                    <p className="text-[11px] text-slate-400 mt-1">Đang chờ giáo viên kiểm tra và nhận xét</p>
+                    <p className="text-[11px] text-slate-400 mt-1">Chờ giáo viên kiểm tra</p>
                   </div>
                 </div>
+              </div>
+
+              {/* ĐỀ LUYỆN CỦNG CỐ & ĐỀ ÔN TẬP (ĐỒNG BỘ TỪ GIÁO ÁN SỐ) */}
+              <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2.5 bg-sky-50 text-sky-600 rounded-xl">
+                      <Trophy size={18} />
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-black text-slate-800 uppercase tracking-tight">
+                        Đề luyện củng cố & Đề ôn tập (Giáo Án Số)
+                      </h4>
+                      <p className="text-[11px] text-slate-400 font-medium">
+                        Kết quả bài làm trắc nghiệm online khi làm từ bài học được tự động lưu tại đây.
+                      </p>
+                    </div>
+                  </div>
+                  {externalExamStats.examCount > 0 && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-black uppercase tracking-wider">
+                        {externalExamStats.examCount} bài đã nộp
+                      </span>
+                      <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black uppercase tracking-wider">
+                        TB: {externalExamStats.avgScore.toFixed(1)}/10
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {externalExamStats.records.length === 0 ? (
+                  <div className="p-6 text-center bg-slate-50/70 rounded-2xl border border-dashed border-slate-200 text-xs text-slate-500">
+                    Chưa có kết quả đề luyện củng cố nào được ghi nhận. Khi em mở đề thi trắc nghiệm online từ bài học và bấm <strong>Nộp bài</strong>, điểm số sẽ tự động đồng bộ về đây.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {externalExamStats.records.map((rec, idx) => {
+                      const mins = rec.durationSeconds ? Math.floor(rec.durationSeconds / 60) : 0;
+                      const secs = rec.durationSeconds ? rec.durationSeconds % 60 : 0;
+                      const scoreColor =
+                        rec.score >= 8
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : rec.score >= 5
+                          ? 'bg-sky-50 text-sky-700 border-sky-200'
+                          : 'bg-rose-50 text-rose-700 border-rose-200';
+                      return (
+                        <div
+                          key={rec.id || `${rec.examId}_${rec.submittedAt}_${idx}`}
+                          className="p-3.5 rounded-2xl border border-slate-200/80 bg-slate-50/50 hover:bg-white hover:border-sky-200 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-700 text-[9px] font-black uppercase tracking-wider">
+                                {rec.sourceApp || 'Giáo Án Số'}
+                              </span>
+                              {rec.lessonTitle && (
+                                <span className="text-[10px] font-bold text-indigo-600 truncate">
+                                  {rec.chapterTitle ? `${rec.chapterTitle} • ` : ''}{rec.lessonTitle}
+                                </span>
+                              )}
+                            </div>
+                            <h5 className="text-xs font-black text-slate-800 uppercase tracking-tight truncate">
+                              {rec.examTitle}
+                            </h5>
+                            <div className="flex items-center gap-3 text-[11px] text-slate-500 flex-wrap">
+                              <span>
+                                Số câu đúng: <strong className="text-slate-700">{rec.correctAnswers}/{rec.totalQuestions}</strong>
+                              </span>
+                              {rec.durationSeconds ? (
+                                <span>
+                                  Thời gian làm: <strong className="text-slate-700">{mins}p {secs}s</strong>
+                                </span>
+                              ) : null}
+                              {rec.submittedAt && (
+                                <span>
+                                  Nộp lúc: <strong className="text-slate-600">{new Date(rec.submittedAt).toLocaleString('vi-VN')}</strong>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                            <div className={`px-3.5 py-1.5 rounded-xl border text-center ${scoreColor}`}>
+                              <span className="text-sm font-black">{rec.score.toFixed(1)}</span>
+                              <span className="text-[10px] font-bold ml-0.5">/10</span>
+                            </div>
+                            {rec.lessonId && nodeMap.has(rec.lessonId) && (
+                              <button
+                                onClick={() => handleGoToLesson(rec.lessonId!)}
+                                className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-all flex items-center gap-1"
+                              >
+                                Mở bài <ChevronRight size={12} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* HỆ SINH THÁI ỨNG DỤNG LIÊN KẾT (SSO 1 CHẠM) */}
@@ -1123,6 +1249,15 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
                                     </span>
                                   </div>
                                 )}
+
+                                {externalExamStats.byLesson[item.lessonId] && (
+                                  <div className="px-2.5 py-1 rounded-xl border bg-sky-50 text-sky-700 border-sky-200 font-bold flex items-center gap-1.5">
+                                    <Trophy size={13} />
+                                    <span>
+                                      Đề củng cố: <strong>{externalExamStats.byLesson[item.lessonId].bestScore.toFixed(1)}/10</strong> ({externalExamStats.byLesson[item.lessonId].examCount} đề)
+                                    </span>
+                                  </div>
+                                )}
                               </div>
                             ) : (
                               <div className="mt-2.5 flex items-center gap-2 flex-wrap">
@@ -1133,6 +1268,12 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
                                   <span className="px-2.5 py-1 rounded-xl border bg-violet-50 text-violet-700 border-violet-200 text-[11px] font-bold flex items-center gap-1.5">
                                     <BrainCircuit size={13} />
                                     Rèn luyện: <strong>{quizStats.byLesson[item.lessonId].correct}/{quizStats.byLesson[item.lessonId].total} câu</strong>
+                                  </span>
+                                )}
+                                {externalExamStats.byLesson[item.lessonId] && (
+                                  <span className="px-2.5 py-1 rounded-xl border bg-sky-50 text-sky-700 border-sky-200 text-[11px] font-bold flex items-center gap-1.5">
+                                    <Trophy size={13} />
+                                    Đề củng cố: <strong>{externalExamStats.byLesson[item.lessonId].bestScore.toFixed(1)}/10</strong> ({externalExamStats.byLesson[item.lessonId].examCount} đề)
                                   </span>
                                 )}
                               </div>
