@@ -1,7 +1,7 @@
 
 import katex from 'katex';
 import React from 'react';
-import { EcosystemApp, Student } from './types';
+import { BookNode, EcosystemApp, Student } from './types';
 
 export const getSafeEnv = (key: string): string | undefined => {
   try {
@@ -710,6 +710,182 @@ export const getStudentQuizPracticeStats = (
   };
 };
 
+export interface ExternalExamRecord {
+  id?: string;
+  studentId: string;
+  studentCode: string;
+  studentName?: string;
+  examId: string;
+  examTitle: string;
+  lessonId?: string;
+  lessonTitle?: string;
+  chapterTitle?: string;
+  gradeId?: number | null;
+  score: number;
+  correctAnswers: number;
+  totalQuestions: number;
+  durationSeconds?: number;
+  submittedAt: string;
+  sourceApp?: string;
+  examUrl?: string;
+}
+
+export const parseExternalExamRecords = (
+  rawComments: any[],
+  gradeId?: number | null
+): ExternalExamRecord[] => {
+  const targetGrade = normalizeGradeCompare(gradeId);
+  const results: ExternalExamRecord[] = [];
+
+  (rawComments || []).forEach((c: any) => {
+    const nid = c.nodeId || c.node_id || '';
+    if (!nid.startsWith('external_exam_')) return;
+
+    const rawContent = c.content || '';
+    const match = rawContent.match(/<!--external_exam_stat:([\s\S]*?)-->/);
+    if (!match || !match[1]) return;
+
+    try {
+      const parsed = JSON.parse(match[1]);
+      const recGrade = normalizeGradeCompare(parsed.gradeId ?? c.gradeId ?? c.grade_id);
+      if (targetGrade !== null && recGrade !== null && recGrade !== targetGrade) {
+        return;
+      }
+
+      const examId = String(parsed.examId || nid.replace('external_exam_', '')).trim();
+      if (!examId) return;
+
+      const score = Number(parsed.score);
+      const totalQuestions = Number(parsed.totalQuestions) || 0;
+      const correctAnswers = Number(parsed.correctAnswers) || 0;
+      if (!Number.isFinite(score)) return;
+
+      results.push({
+        id: c.id ? String(c.id) : undefined,
+        studentId: String(parsed.studentId || ''),
+        studentCode: String(parsed.studentCode || ''),
+        studentName: parsed.studentName || '',
+        examId,
+        examTitle: String(parsed.examTitle || examId),
+        lessonId: parsed.lessonId ? String(parsed.lessonId) : '',
+        lessonTitle: parsed.lessonTitle || '',
+        gradeId: recGrade,
+        score: Math.round(Math.min(10, Math.max(0, score)) * 100) / 100,
+        correctAnswers: Math.max(0, Math.round(correctAnswers)),
+        totalQuestions: Math.max(0, Math.round(totalQuestions)),
+        durationSeconds: Number(parsed.durationSeconds) || 0,
+        submittedAt: String(parsed.submittedAt || c.createdAt || c.created_at || ''),
+        sourceApp: parsed.sourceApp || 'Giáo Án Số',
+        examUrl: parsed.examUrl || '',
+      });
+    } catch {}
+  });
+
+  return results;
+};
+
+export const getStudentExternalExamStats = (
+  records: ExternalExamRecord[],
+  student: any,
+  nodes?: BookNode[]
+) => {
+  const sId = student?.id ? String(student.id) : '';
+  const sCode = (student?.name || '').trim().toLowerCase();
+
+  const nodeMap = new Map<string, BookNode>();
+  const examIdToLesson = new Map<string, BookNode>();
+  (nodes || []).forEach((n) => {
+    if (!n || !n.id) return;
+    nodeMap.set(n.id, n);
+    if (n.type === 'lesson') {
+      const urls: string[] = [];
+      if (n.url) urls.push(n.url);
+      if (Array.isArray(n.lessonResources)) {
+        n.lessonResources.forEach((r) => {
+          if (r?.url) urls.push(r.url);
+        });
+      }
+      urls.forEach((u) => {
+        try {
+          const parsedUrl = new URL(u.trim());
+          const codeParam = parsedUrl.searchParams.get('code') || parsedUrl.searchParams.get('exam');
+          if (codeParam && !examIdToLesson.has(codeParam.trim())) {
+            examIdToLesson.set(codeParam.trim(), n);
+          }
+        } catch {}
+      });
+    }
+  });
+
+  const mine = (records || [])
+    .filter((r) => {
+      if (sId && r.studentId && r.studentId === sId) return true;
+      if (sCode && r.studentCode && r.studentCode.trim().toLowerCase() === sCode) return true;
+      return false;
+    })
+    .map((r) => {
+      let resolvedLesson = r.lessonId ? nodeMap.get(r.lessonId) : undefined;
+      if (!resolvedLesson && r.examId) {
+        resolvedLesson = examIdToLesson.get(r.examId);
+      }
+      const parentFolder = resolvedLesson?.parentId ? nodeMap.get(resolvedLesson.parentId) : undefined;
+      return {
+        ...r,
+        lessonId: resolvedLesson?.id || r.lessonId || '',
+        lessonTitle: resolvedLesson?.title || r.lessonTitle || '',
+        chapterTitle: parentFolder?.title || '',
+      };
+    })
+    .sort((a, b) => new Date(b.submittedAt || 0).getTime() - new Date(a.submittedAt || 0).getTime());
+
+  const byLesson: Record<
+    string,
+    { examCount: number; latestScore: number; bestScore: number; records: ExternalExamRecord[] }
+  > = {};
+
+  let sumScore = 0;
+  let bestScore = 0;
+  let totalCorrect = 0;
+  let totalQuestions = 0;
+  const uniqueExamIds = new Set<string>();
+
+  mine.forEach((r) => {
+    sumScore += r.score;
+    if (r.score > bestScore) bestScore = r.score;
+    totalCorrect += r.correctAnswers;
+    totalQuestions += r.totalQuestions;
+    if (r.examId) uniqueExamIds.add(r.examId);
+
+    if (r.lessonId) {
+      if (!byLesson[r.lessonId]) {
+        byLesson[r.lessonId] = {
+          examCount: 0,
+          latestScore: r.score,
+          bestScore: r.score,
+          records: [],
+        };
+      }
+      const bucket = byLesson[r.lessonId];
+      bucket.examCount += 1;
+      if (r.score > bucket.bestScore) bucket.bestScore = r.score;
+      bucket.records.push(r);
+    }
+  });
+
+  const avgScore = mine.length > 0 ? Math.round((sumScore / mine.length) * 100) / 100 : 0;
+
+  return {
+    records: mine,
+    examCount: mine.length,
+    uniqueExamCount: uniqueExamIds.size,
+    avgScore,
+    bestScore: mine.length > 0 ? Math.round(bestScore * 100) / 100 : 0,
+    totalCorrect,
+    totalQuestions,
+    byLesson,
+  };
+};
+
 export const DEFAULT_ECOSYSTEM_APPS: EcosystemApp[] = [
   {
     id: 'eduquiz-vn',
@@ -776,7 +952,8 @@ export const buildSsoTargetUrl = (targetUrl: string, token: string): string => {
 export const requestStudentSsoUrl = async (
   targetUrl: string,
   student: Student | null | undefined,
-  apps?: EcosystemApp[]
+  apps?: EcosystemApp[],
+  lessonContext?: { lessonId?: string; lessonTitle?: string }
 ): Promise<string> => {
   if (!targetUrl || !student || student.is_guest || !student.id) {
     return targetUrl;
@@ -791,6 +968,8 @@ export const requestStudentSsoUrl = async (
       body: JSON.stringify({
         studentId: student.id,
         targetApp: targetUrl,
+        ...(lessonContext?.lessonId ? { lessonId: lessonContext.lessonId } : {}),
+        ...(lessonContext?.lessonTitle ? { lessonTitle: lessonContext.lessonTitle } : {}),
       }),
     });
     if (!res.ok) return targetUrl;
@@ -1074,6 +1253,64 @@ export const fetchQuizPracticeCommentsForStudent = async (
   return await fetchForumCommentsByPrefix(supabaseClient, 'quiz_practice_', { gradeId });
 };
 
+export const fetchExternalExamCommentsForStudent = async (
+  supabaseClient: any,
+  student: { id?: string | number; name?: string } | null | undefined,
+  gradeId?: number | null
+): Promise<{ data: any[] | null; error: any }> => {
+  const sId = student?.id ? String(student.id).trim() : '';
+  const sCode = (student?.name || '').trim();
+  const pattern = `${escapeLikePattern('external_exam_')}%`;
+  const firstCol: 'nodeId' | 'node_id' = cachedForumNodeCol || 'nodeId';
+  const secondCol: 'nodeId' | 'node_id' = firstCol === 'nodeId' ? 'node_id' : 'nodeId';
+
+  const contentClauses: string[] = [];
+  if (sId) contentClauses.push(`content.ilike."%${escapeLikePattern(sId)}%"`);
+  if (sCode) contentClauses.push(`content.ilike."%${escapeLikePattern(sCode)}%"`);
+
+  if (contentClauses.length > 0) {
+    const contentOr = contentClauses.join(',');
+    const runFiltered = async (col: 'nodeId' | 'node_id', withGrade: boolean) => {
+      return await fetchAllPaginated((from, to) => {
+        let q = supabaseClient
+          .from('forum_comments')
+          .select('*')
+          .like(col, pattern)
+          .or(contentOr);
+        if (withGrade && gradeId) {
+          q = q.or(`grade_id.eq.${gradeId},grade_id.is.null`);
+        }
+        return q.order('id', { ascending: true }).range(from, to);
+      });
+    };
+
+    const r1 = await runFiltered(firstCol, Boolean(gradeId));
+    if (!r1.error) {
+      cachedForumNodeCol = firstCol;
+      return r1;
+    }
+    const r2 = await runFiltered(secondCol, Boolean(gradeId));
+    if (!r2.error) {
+      cachedForumNodeCol = secondCol;
+      return r2;
+    }
+    if (gradeId) {
+      const r1NoGrade = await runFiltered(firstCol, false);
+      if (!r1NoGrade.error) {
+        cachedForumNodeCol = firstCol;
+        return r1NoGrade;
+      }
+      const r2NoGrade = await runFiltered(secondCol, false);
+      if (!r2NoGrade.error) {
+        cachedForumNodeCol = secondCol;
+        return r2NoGrade;
+      }
+    }
+  }
+
+  return await fetchForumCommentsByPrefix(supabaseClient, 'external_exam_', { gradeId });
+};
+
 /**
  * Dành cho chế độ Học sinh / Khách khi mở BTVN của 1 bài học cụ thể:
  * Chỉ tải câu hỏi của giáo viên, bài làm của chính học sinh đó, bài công khai mẫu, và phản hồi thuộc các bài đó.
@@ -1300,10 +1537,16 @@ export const fetchStudentSpaceComments = async (
         )
       : Promise.resolve({ data: [], error: null });
 
-    // 3. Kết quả luyện Quiz của chính học sinh này
+    // 3. Kết quả luyện Quiz & Đề ôn tập ngoài của chính học sinh này
     const quizPromise = fetchQuizPracticeCommentsForStudent(supabaseClient, student, selectedGrade);
+    const externalExamPromise = fetchExternalExamCommentsForStudent(supabaseClient, student, selectedGrade);
 
-    const [qRes, aRes, quizRes] = await Promise.all([questionsPromise, answersPromise, quizPromise]);
+    const [qRes, aRes, quizRes, extExamRes] = await Promise.all([
+      questionsPromise,
+      answersPromise,
+      quizPromise,
+      externalExamPromise,
+    ]);
     if (qRes.error) return { data: null, error: qRes.error };
     if (aRes.error) return { data: null, error: aRes.error };
 
@@ -1341,6 +1584,7 @@ export const fetchStudentSpaceComments = async (
         ...myAnswers,
         ...feedbackRows,
         ...(quizRes.data || []),
+        ...(extExamRes.data || []),
       ]),
       error: null,
     };
@@ -1371,6 +1615,6 @@ export const fetchStudentSpaceComments = async (
     }
   }
 
-  return await fetchForumCommentsByPrefixes(supabaseClient, ['homework_', 'quiz_practice_'], selectedGrade);
+  return await fetchForumCommentsByPrefixes(supabaseClient, ['homework_', 'quiz_practice_', 'external_exam_'], selectedGrade);
 };
 
