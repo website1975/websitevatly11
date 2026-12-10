@@ -56,7 +56,7 @@ export const signSsoToken = (
     lessonId?: string;
     lessonTitle?: string;
   },
-  ttlSeconds = 300
+  ttlSeconds = 14400
 ): { token: string; payload: SsoTokenPayload } => {
   const now = Math.floor(Date.now() / 1000);
   const payload: SsoTokenPayload = {
@@ -125,7 +125,7 @@ export interface SyncProofPayload {
 export const signSyncProof = (
   studentId: string,
   username: string,
-  ttlSeconds = 86400
+  ttlSeconds = 604800
 ): string => {
   const now = Math.floor(Date.now() / 1000);
   const payload: SyncProofPayload = {
