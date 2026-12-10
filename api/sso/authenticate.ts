@@ -81,7 +81,7 @@ export default async function handler(req: any, res: any) {
       fullName: String(student.full_name || student.name || '').trim(),
       grade: Number(student.grade_id || 11),
       iat: now,
-      exp: now + 300,
+      exp: now + 14400,
     };
     const encodedPayload = toBase64Url(JSON.stringify(payload));
     const sig = crypto.createHmac('sha256', getSsoSecret()).update(encodedPayload).digest();
@@ -92,7 +92,7 @@ export default async function handler(req: any, res: any) {
       username: String(student.name || '').trim(),
       purpose: 'pwd_sync',
       iat: now,
-      exp: now + 86400,
+      exp: now + 604800,
     };
     const encodedProof = toBase64Url(JSON.stringify(proofPayload));
     const proofSig = crypto.createHmac('sha256', getSsoSecret()).update(encodedProof).digest();
