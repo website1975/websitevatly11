@@ -169,6 +169,14 @@ export default async function handler(req: any, res: any) {
     const studentIdStr = String(student.id);
     const studentCodeStr = String(student.name || authUser.username).trim();
     const studentFullName = String(student.full_name || studentCodeStr).trim();
+    const claimedStudentCode = typeof body?.studentCode === 'string' ? body.studentCode.trim() : '';
+    if (claimedStudentCode && claimedStudentCode.toLowerCase() !== studentCodeStr.toLowerCase()) {
+      res.status(409).json({
+        ok: false,
+        error: 'Mã học sinh gửi kèm không khớp với phiên đăng nhập hiện tại.',
+      });
+      return;
+    }
     const rawGrade = student.grade_id ?? authUser.grade ?? null;
     const gradeVal = rawGrade === 1 || rawGrade === '1' ? 11 : rawGrade;
 
