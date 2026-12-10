@@ -121,6 +121,7 @@ const StudentManager: React.FC<StudentManagerProps> = ({
   // Drill-down Modal State (Viewing detailed tasks of a selected student)
   const [selectedStudentDetail, setSelectedStudentDetail] = useState<StudentProgressSummary | null>(null);
   const [detailFilter, setDetailFilter] = useState<'all' | 'completed' | 'incomplete'>('all');
+  const [deletingExamRecordId, setDeletingExamRecordId] = useState<string | null>(null);
 
   // Account Management States
   const [showAddForm, setShowAddForm] = useState(false);
@@ -480,6 +481,13 @@ const StudentManager: React.FC<StudentManagerProps> = ({
     });
   }, [students, parsedLessonTasks, studyLogs, rawComments, quizPracticeRecords, externalExamRecords, gradeId, nodeMap, nodes]);
 
+  useEffect(() => {
+    setSelectedStudentDetail(prev => {
+      if (!prev) return null;
+      return studentsProgressList.find(s => s.student.id === prev.student.id) || prev;
+    });
+  }, [studentsProgressList]);
+
   // Filtered students for display
   const filteredStudentsProgress = useMemo(() => {
     return studentsProgressList.filter(item => {
@@ -724,6 +732,65 @@ const StudentManager: React.FC<StudentManagerProps> = ({
           showToast(`Đã xóa học sinh ${name}`, "success");
         } catch (err: any) {
           showToast('Lỗi khi xóa: ' + err.message, "error");
+        }
+      }
+    });
+  };
+
+  const handleDeleteExternalExamRecord = (rec: ExternalExamRecord, studentDisplayName: string) => {
+    if (!rec.id) {
+      showToast('Không tìm thấy mã bản ghi để xóa.', 'error');
+      return;
+    }
+    setConfirmState({
+      isOpen: true,
+      title: 'Xóa kết quả đề luyện',
+      message: `Bạn có chắc chắn muốn xóa điểm bài "${rec.examTitle}" (${rec.score.toFixed(1)}/10) của học sinh ${studentDisplayName} khỏi Website Vật Lý?`,
+      type: 'danger',
+      confirmText: 'Xóa kết quả',
+      onConfirm: async () => {
+        setDeletingExamRecordId(rec.id || null);
+        try {
+          const { error } = await supabase
+            .from('forum_comments')
+            .delete()
+            .eq('id', rec.id);
+          if (error) throw error;
+          setRawComments(prev => prev.filter(c => String(c.id) !== String(rec.id)));
+          showToast(`Đã xóa kết quả "${rec.examTitle}" của ${studentDisplayName}.`, 'success');
+        } catch (err: any) {
+          showToast('Lỗi khi xóa kết quả: ' + err.message, 'error');
+        } finally {
+          setDeletingExamRecordId(null);
+        }
+      }
+    });
+  };
+
+  const handleDeleteAllExternalExamRecords = (records: ExternalExamRecord[], studentDisplayName: string) => {
+    const ids = records.map(r => r.id).filter((id): id is string => Boolean(id));
+    if (ids.length === 0) return;
+    setConfirmState({
+      isOpen: true,
+      title: 'Xóa tất cả kết quả đề luyện',
+      message: `Bạn có chắc chắn muốn xóa toàn bộ ${ids.length} kết quả đề luyện (Giáo Án Số) của học sinh ${studentDisplayName} trên Website Vật Lý?`,
+      type: 'danger',
+      confirmText: `Xóa ${ids.length} bài`,
+      onConfirm: async () => {
+        setDeletingExamRecordId('ALL');
+        try {
+          const { error } = await supabase
+            .from('forum_comments')
+            .delete()
+            .in('id', ids);
+          if (error) throw error;
+          const deletedSet = new Set(ids.map(String));
+          setRawComments(prev => prev.filter(c => !deletedSet.has(String(c.id))));
+          showToast(`Đã xóa ${ids.length} kết quả đề luyện của ${studentDisplayName}.`, 'success');
+        } catch (err: any) {
+          showToast('Lỗi khi xóa hàng loạt: ' + err.message, 'error');
+        } finally {
+          setDeletingExamRecordId(null);
         }
       }
     });
@@ -1430,14 +1497,37 @@ const StudentManager: React.FC<StudentManagerProps> = ({
             <div className="flex-1 overflow-y-auto p-6 space-y-4 custom-scrollbar bg-slate-50">
               {selectedStudentDetail.externalExamRecords.length > 0 && (
                 <div className="bg-white p-4 rounded-2xl border border-sky-200/80 shadow-xs space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-sky-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-sky-100">
                     <h4 className="text-xs font-black uppercase tracking-wider text-sky-800 flex items-center gap-1.5">
                       <Trophy size={14} className="text-sky-600" />
                       Kết quả Đề luyện củng cố & Ôn tập (Giáo Án Số)
                     </h4>
-                    <span className="text-[11px] font-bold text-sky-700">
-                      {selectedStudentDetail.externalExamCount} bài • TB {selectedStudentDetail.externalExamAvgScore.toFixed(1)}/10
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-bold text-sky-700">
+                        {selectedStudentDetail.externalExamCount} bài • TB {selectedStudentDetail.externalExamAvgScore.toFixed(1)}/10
+                      </span>
+                      {selectedStudentDetail.externalExamRecords.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDeleteAllExternalExamRecords(
+                              selectedStudentDetail.externalExamRecords,
+                              selectedStudentDetail.student.full_name || selectedStudentDetail.student.name
+                            )
+                          }
+                          disabled={deletingExamRecordId === 'ALL'}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors disabled:opacity-50"
+                          title="Xóa toàn bộ kết quả đề luyện của học sinh này"
+                        >
+                          {deletingExamRecordId === 'ALL' ? (
+                            <Loader2 size={11} className="animate-spin" />
+                          ) : (
+                            <Trash2 size={11} />
+                          )}
+                          Xóa tất cả
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {selectedStudentDetail.externalExamRecords.map((rec, rIdx) => (
@@ -1448,9 +1538,32 @@ const StudentManager: React.FC<StudentManagerProps> = ({
                             {rec.lessonTitle ? `${rec.lessonTitle} • ` : ''}{rec.correctAnswers}/{rec.totalQuestions} câu • {rec.submittedAt ? new Date(rec.submittedAt).toLocaleString('vi-VN') : ''}
                           </p>
                         </div>
-                        <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-xs font-black text-sky-700 shrink-0">
-                          {rec.score.toFixed(1)}/10
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-xs font-black text-sky-700">
+                            {rec.score.toFixed(1)}/10
+                          </span>
+                          {rec.id && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDeleteExternalExamRecord(
+                                  rec,
+                                  selectedStudentDetail.student.full_name || selectedStudentDetail.student.name
+                                )
+                              }
+                              disabled={deletingExamRecordId === rec.id || deletingExamRecordId === 'ALL'}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors disabled:opacity-50"
+                              title="Xóa kết quả bài này"
+                              aria-label={`Xóa kết quả ${rec.examTitle}`}
+                            >
+                              {deletingExamRecordId === rec.id ? (
+                                <Loader2 size={14} className="animate-spin text-rose-600" />
+                              ) : (
+                                <Trash2 size={14} />
+                              )}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
