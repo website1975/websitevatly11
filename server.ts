@@ -269,7 +269,8 @@ async function startServer() {
       const studentIdStr = String(student.id);
       const studentCodeStr = String(student.name || authUser.username).trim();
       const studentFullName = String(student.full_name || studentCodeStr).trim();
-      const gradeVal = student.grade_id ?? ssoData?.grade ?? null;
+      const rawGrade = student.grade_id ?? ssoData?.grade ?? null;
+      const gradeVal = rawGrade === 1 || rawGrade === '1' ? 11 : rawGrade;
 
       let existingRes = await supabase
         .from('forum_comments')
@@ -284,8 +285,27 @@ async function startServer() {
           .ilike('content', `%${studentIdStr}%`);
       }
       if (!existingRes.error && Array.isArray(existingRes.data)) {
+        const submittedMs = new Date(submittedAt).getTime();
         const isDup = existingRes.data.some((row: any) => {
           const contentStr = String(row?.content || '');
+          const m = contentStr.match(/<!--external_exam_stat:([\s\S]*?)-->/);
+          if (m && m[1]) {
+            try {
+              const parsedRow = JSON.parse(m[1]);
+              if (String(parsedRow.examId || '') !== cleanExamId) return false;
+              if (parsedRow.submittedAt === submittedAt) return true;
+              const rowMs = new Date(parsedRow.submittedAt || 0).getTime();
+              if (
+                Number.isFinite(rowMs) &&
+                Number.isFinite(submittedMs) &&
+                Math.abs(rowMs - submittedMs) <= 10000 &&
+                Number(parsedRow.score) === score &&
+                Number(parsedRow.correctAnswers) === correctAnswers
+              ) {
+                return true;
+              }
+            } catch {}
+          }
           return contentStr.includes(`"examId":"${cleanExamId}"`) && contentStr.includes(`"submittedAt":"${submittedAt}"`);
         });
         if (isDup) {
