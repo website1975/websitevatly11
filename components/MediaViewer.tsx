@@ -126,21 +126,30 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
 
   const isEcosystemLink = isEcosystemAppUrl(url, ecosystemApps);
   const hasSsoSession = isEcosystemLink && Boolean(student && !student.is_guest && student.id);
+  const [isResolvingSso, setIsResolvingSso] = useState(hasSsoSession);
 
   useEffect(() => {
     let active = true;
     setResolvedUrl(url);
     if (!url || !student || student.is_guest || !isEcosystemAppUrl(url, ecosystemApps)) {
+      setIsResolvingSso(false);
       return;
     }
+    setIsResolvingSso(true);
     requestStudentSsoUrl(url, student, ecosystemApps, {
       lessonId,
       lessonTitle: lessonTitle || title,
-    }).then((ssoUrl) => {
-      if (active && ssoUrl) {
-        setResolvedUrl(ssoUrl);
-      }
-    });
+    })
+      .then((ssoUrl) => {
+        if (active && ssoUrl) {
+          setResolvedUrl(ssoUrl);
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setIsResolvingSso(false);
+        }
+      });
     return () => {
       active = false;
     };
@@ -462,13 +471,22 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
               Mở tab mới
             </a>
           </div>
-          <iframe
-            src={formattedUrl}
-            title={title}
-            className="w-full h-full flex-1 border-0 bg-white min-h-0"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            allowFullScreen
-          />
+          {isResolvingSso ? (
+            <div className="w-full h-full flex-1 flex flex-col items-center justify-center bg-white gap-3 p-6 text-center">
+              <RefreshCw size={28} className="animate-spin text-sky-500" />
+              <p className="text-xs font-bold text-slate-600">
+                Đang kết nối phiên đăng nhập học sinh...
+              </p>
+            </div>
+          ) : (
+            <iframe
+              src={formattedUrl}
+              title={title}
+              className="w-full h-full flex-1 border-0 bg-white min-h-0"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowFullScreen
+            />
+          )}
         </div>
       )}
     </div>
