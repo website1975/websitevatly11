@@ -76,7 +76,7 @@ export default async function handler(req: any, res: any) {
       ...(cleanLessonId ? { lessonId: cleanLessonId } : {}),
       ...(cleanLessonTitle ? { lessonTitle: cleanLessonTitle } : {}),
       iat: now,
-      exp: now + 300,
+      exp: now + 14400,
     };
     const encodedPayload = toBase64Url(JSON.stringify(payload));
     const sig = crypto.createHmac('sha256', getSsoSecret()).update(encodedPayload).digest();
