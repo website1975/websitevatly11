@@ -79,7 +79,7 @@ export default async function handler(req: any, res: any) {
       username: String(parsed.username).trim(),
       purpose: 'pwd_sync',
       iat: now,
-      exp: now + 86400,
+      exp: now + 604800,
     };
     const encodedProof = Buffer.from(JSON.stringify(proofPayload))
       .toString('base64')
