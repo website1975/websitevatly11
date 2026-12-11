@@ -1628,7 +1628,10 @@ const MainView: React.FC<{
                       isAdmin={isAdmin} 
                       themeColor={themeColor} 
                       gradeId={selectedGrade}
+                      lessonNode={selectedNode}
+                      ecosystemApps={data.ecosystemApps}
                       onSwitchTab={setActiveTab}
+                      onOpenExamResource={(res) => setResourceModal(res)}
                     />
                   ) : (
                     <HomeworkPanel 
