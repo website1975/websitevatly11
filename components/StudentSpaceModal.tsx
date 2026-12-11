@@ -47,6 +47,8 @@ import {
   parseHomeworkMeta,
   isHomeworkQuestionAssignedToStudent,
   evaluateStudentHomeworkStatus,
+  evaluateStudentExamTaskStatus,
+  findLessonEcosystemExamLinks,
   parseQuizPracticeRecords,
   getStudentQuizPracticeStats,
   parseExternalExamRecords,
@@ -126,6 +128,12 @@ interface LessonCompletionStatus {
   homeworkStatus: 'approved' | 'pending' | 'not_submitted' | 'none';
   homeworkStatusLabel?: string;
   homeworkSatisfied: boolean;
+  requireExam?: boolean;
+  examUrl?: string;
+  examStatusLabel?: string;
+  examAttemptCount?: number;
+  examBestScore?: number;
+  examSatisfied: boolean;
   startDate?: string;
   endDate?: string;
   isExpired: boolean;
@@ -489,6 +497,8 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
       return true;
     });
 
+    const allExternalRecords = parseExternalExamRecords(rawComments, selectedGrade || student?.grade_id || null);
+
     return targetLessons.map(lesson => {
       const parentFolder = lesson.parentId ? nodeMap.get(lesson.parentId) : null;
       
@@ -499,6 +509,8 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
         const minMat = meta.minMaterialTime ?? taskRecord?.min_material_time ?? taskRecord?.min_material_minutes ?? 0;
         const minFlash = meta.minFlashcardTime ?? taskRecord?.min_flashcard_time ?? taskRecord?.min_flashcard_minutes ?? 0;
         const reqHw = meta.requireHomework ?? (taskRecord?.require_homework === true || taskRecord?.requireHomework === true);
+        const examUrlVal = meta.examUrl ?? taskRecord?.exam_url ?? '';
+        const reqExam = meta.requireExam ?? (taskRecord?.require_exam === true);
         const startD = meta.startDate ?? taskRecord?.start_date ?? '';
         const endD = meta.endDate ?? taskRecord?.end_date ?? '';
         const isDraft = meta.isDraft ?? (taskRecord?.is_draft === true);
@@ -506,6 +518,8 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
           minMat,
           minFlash,
           reqHw,
+          examUrl: examUrlVal,
+          reqExam,
           startD,
           endD,
           isDraft,
@@ -535,6 +549,9 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
       const minMat = activeCfg?.minMat ?? 0;
       const minFlash = activeCfg?.minFlash ?? 0;
       const reqHw = activeCfg?.reqHw ?? false;
+      const autoLessonEco = findLessonEcosystemExamLinks(lesson, data?.ecosystemApps)[0]?.url || '';
+      const taskExamUrl = activeCfg?.examUrl || autoLessonEco;
+      const reqExam = Boolean(activeCfg?.reqExam);
       const startD = activeCfg?.startD ?? '';
       const endD = activeCfg?.endD ?? '';
       const isDraft = activeCfg?.isDraft ?? false;
@@ -542,10 +559,11 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
 
       // Evaluate BTVN strictly against homework tasks assigned to THIS student
       const hwEval = evaluateStudentHomeworkStatus(lesson.id, student, rawComments, reqHw);
+      const examEval = evaluateStudentExamTaskStatus(lesson.id, taskExamUrl, student, allExternalRecords, reqExam);
 
       // Does this lesson have a task set by teacher for this student?
       const hasTaskAssigned = hasTaskConfigInLesson
-        ? Boolean(!isDraft && isAssigned && (minMat > 0 || minFlash > 0 || hwEval.hwRequired || Boolean(startD) || Boolean(endD) || Boolean(desc)))
+        ? Boolean(!isDraft && isAssigned && (minMat > 0 || minFlash > 0 || hwEval.hwRequired || reqExam || Boolean(activeCfg?.examUrl) || Boolean(startD) || Boolean(endD) || Boolean(desc)))
         : hwEval.totalAssignedHw > 0;
 
       // Calculate material study time from logs
@@ -561,7 +579,7 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
       const flashcardSatisfied = minFlash === 0 ? true : actualFlashMin >= minFlash;
 
       const isExpired = checkIsExpired(endD);
-      const isCompleted = hasTaskAssigned ? (materialSatisfied && flashcardSatisfied && hwEval.hwCompleted) : false;
+      const isCompleted = hasTaskAssigned ? (materialSatisfied && flashcardSatisfied && hwEval.hwCompleted && examEval.examCompleted) : false;
 
       return {
         lessonId: lesson.id,
@@ -578,13 +596,19 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
         homeworkStatus: hwEval.status,
         homeworkStatusLabel: hwEval.statusLabel,
         homeworkSatisfied: hwEval.hwCompleted,
+        requireExam: reqExam,
+        examUrl: taskExamUrl,
+        examStatusLabel: examEval.statusLabel,
+        examAttemptCount: examEval.attemptCount,
+        examBestScore: examEval.bestScore,
+        examSatisfied: examEval.examCompleted,
         startDate: startD,
         endDate: endD,
         isExpired,
         isCompleted
       };
     });
-  }, [data?.nodes, nodeMap, selectedGrade, lessonTasks, studyLogs, rawComments, student]);
+  }, [data?.nodes, data?.ecosystemApps, nodeMap, selectedGrade, lessonTasks, studyLogs, rawComments, student]);
 
   // Filtered assignments
   const filteredAssignments = useMemo(() => {
@@ -1255,6 +1279,21 @@ export const StudentSpaceModal: React.FC<StudentSpaceModalProps> = ({
                                     <Trophy size={13} />
                                     <span>
                                       Đề củng cố: <strong>{externalExamStats.byLesson[item.lessonId].bestScore.toFixed(1)}/10</strong> ({externalExamStats.byLesson[item.lessonId].examCount} đề)
+                                    </span>
+                                  </div>
+                                )}
+
+                                {(item.requireExam || (item.examUrl && !externalExamStats.byLesson[item.lessonId])) && (
+                                  <div className={`px-2.5 py-1 rounded-xl border flex items-center gap-1.5 ${
+                                    (item.examAttemptCount || 0) > 0
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 font-bold'
+                                      : item.requireExam
+                                        ? 'bg-rose-50 text-rose-700 border-rose-200 font-medium'
+                                        : 'bg-sky-50 text-sky-700 border-sky-200 font-medium'
+                                  }`}>
+                                    <Globe size={13} />
+                                    <span>
+                                      Giáo Án Số: <strong>{item.examStatusLabel || (item.requireExam ? 'Chưa làm bài' : 'Có đề luyện')}</strong>
                                     </span>
                                   </div>
                                 )}
