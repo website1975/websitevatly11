@@ -35,6 +35,8 @@ import {
   extractClassCode,
   isTaskAssignedToStudent,
   evaluateStudentHomeworkStatus,
+  evaluateStudentExamTaskStatus,
+  findLessonEcosystemExamLinks,
   parseQuizPracticeRecords,
   getStudentQuizPracticeStats,
   parseExternalExamRecords,
@@ -91,6 +93,11 @@ interface StudentProgressSummary {
     hwSubmitted: boolean;
     hwApproved: boolean;
     hwStatusStr: string;
+    examRequired: boolean;
+    examCompleted: boolean;
+    examAttemptCount: number;
+    examBestScore: number;
+    examStatusStr: string;
     isFullyCompleted: boolean;
     isExpired: boolean;
   }>;
@@ -238,6 +245,9 @@ const StudentManager: React.FC<StudentManagerProps> = ({
   const parsedLessonTasks = useMemo(() => {
     const list = (lessonTasks || []).map(t => {
       let requireHw = t.require_homework || false;
+      let examUrlVal = t.exam_url || '';
+      let examTitleVal = t.exam_title || '';
+      let requireExamVal = t.require_exam === true;
       let startDateVal = t.start_date || '';
       let endDateVal = t.end_date || '';
       let isDraftVal = t.is_draft === true;
@@ -251,6 +261,9 @@ const StudentManager: React.FC<StudentManagerProps> = ({
         try {
           const parsed = JSON.parse(metaMatch[1]);
           if (parsed.requireHomework !== undefined) requireHw = parsed.requireHomework;
+          if (typeof parsed.examUrl === 'string') examUrlVal = parsed.examUrl.trim();
+          if (typeof parsed.examTitle === 'string') examTitleVal = parsed.examTitle.trim();
+          if (parsed.requireExam !== undefined) requireExamVal = Boolean(parsed.requireExam);
           if (parsed.startDate !== undefined) startDateVal = parsed.startDate;
           if (parsed.endDate !== undefined) endDateVal = parsed.endDate;
           if (parsed.isDraft !== undefined) isDraftVal = parsed.isDraft;
@@ -270,6 +283,9 @@ const StudentManager: React.FC<StudentManagerProps> = ({
         minFlashcardTime: t.min_flashcard_time || 0,
         minQuizTime: t.min_quiz_time || 0,
         requireHomework: requireHw,
+        examUrl: examUrlVal,
+        examTitle: examTitleVal,
+        requireExam: requireExamVal,
         startDate: startDateVal,
         endDate: endDateVal,
         isDraft: isDraftVal,
@@ -311,6 +327,9 @@ const StudentManager: React.FC<StudentManagerProps> = ({
         minFlashcardTime: 0,
         minQuizTime: 0,
         requireHomework: true,
+        examUrl: '',
+        examTitle: '',
+        requireExam: false,
         startDate: '',
         endDate: '',
         isDraft: false,
@@ -402,6 +421,16 @@ const StudentManager: React.FC<StudentManagerProps> = ({
         // Homework check strictly against homework tasks assigned to THIS student
         const hwEval = evaluateStudentHomeworkStatus(task.nodeId, student, rawComments, Boolean(task.requireHomework));
 
+        // Giáo Án Số check
+        const effectiveExamUrl = (task as any).examUrl || findLessonEcosystemExamLinks(lesson)[0]?.url || '';
+        const examEval = evaluateStudentExamTaskStatus(
+          task.nodeId,
+          effectiveExamUrl,
+          student,
+          externalExamRecords,
+          Boolean((task as any).requireExam)
+        );
+
         if (hwEval.hwRequired) {
           if (hwEval.hwApproved) {
             hwApprovedCount++;
@@ -412,7 +441,7 @@ const StudentManager: React.FC<StudentManagerProps> = ({
           }
         }
 
-        const isFullyCompleted = matCompleted && flashCompleted && hwEval.hwCompleted;
+        const isFullyCompleted = matCompleted && flashCompleted && hwEval.hwCompleted && examEval.examCompleted;
 
         // Expired check
         let isExpired = false;
@@ -438,6 +467,11 @@ const StudentManager: React.FC<StudentManagerProps> = ({
           hwSubmitted: hwEval.hwSubmitted,
           hwApproved: hwEval.hwApproved,
           hwStatusStr: hwEval.statusLabel,
+          examRequired: examEval.examRequired,
+          examCompleted: examEval.examCompleted,
+          examAttemptCount: examEval.attemptCount,
+          examBestScore: examEval.bestScore,
+          examStatusStr: examEval.statusLabel,
           isFullyCompleted,
           isExpired
         };
@@ -1638,8 +1672,8 @@ const StudentManager: React.FC<StudentManagerProps> = ({
                         </div>
                       </div>
 
-                      {/* 3 Tasks Details */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                      {/* Task Details (Học liệu, Flashcard, BTVN, Giáo Án Số) */}
+                      <div className={`grid grid-cols-1 ${item.examRequired || item.examAttemptCount > 0 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'} gap-3 pt-1`}>
                         {/* Học liệu */}
                         <div className={`p-3 rounded-xl border ${
                           item.matCompleted ? 'bg-emerald-50/60 border-emerald-100 text-emerald-900' : 'bg-slate-50 border-slate-100 text-slate-700'
@@ -1688,6 +1722,25 @@ const StudentManager: React.FC<StudentManagerProps> = ({
                             )}
                           </p>
                         </div>
+
+                        {/* Giáo Án Số */}
+                        {(item.examRequired || item.examAttemptCount > 0) && (
+                          <div className={`p-3 rounded-xl border ${
+                            item.examAttemptCount > 0
+                              ? 'bg-emerald-50/60 border-emerald-100 text-emerald-900'
+                              : 'bg-rose-50/60 border-rose-100 text-rose-900'
+                          }`}>
+                            <div className="flex justify-between items-center text-[10px] font-black uppercase tracking-wider mb-1">
+                              <span>4. Giáo Án Số</span>
+                              <span>{item.examAttemptCount > 0 ? '✓ Đã làm' : 'Chưa làm'}</span>
+                            </div>
+                            <p className="text-xs font-bold">
+                              {item.examAttemptCount > 0
+                                ? `Cao nhất: ${item.examBestScore.toFixed(1)}/10 (${item.examAttemptCount} lượt)`
+                                : '❌ Chưa nộp bài (Bắt buộc)'}
+                            </p>
+                          </div>
+                        )}
                       </div>
 
                       {/* Deadline & Target info + Quiz practice count */}
