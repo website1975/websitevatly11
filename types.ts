@@ -82,6 +82,9 @@ export interface LessonTask {
   minFlashcardTime: number; // minutes
   minQuizTime: number; // minutes
   requireHomework?: boolean; // Yêu cầu Bài tập về nhà (GV duyệt)
+  examUrl?: string; // Link đề luyện tập Giáo Án Số gắn trực tiếp vào nhiệm vụ
+  examTitle?: string; // Tên hiển thị của đề luyện tập Giáo Án Số
+  requireExam?: boolean; // Yêu cầu làm xong đề Giáo Án Số mới tính hoàn thành nhiệm vụ
   startDate?: string; // Ngày bắt đầu (YYYY-MM-DD)
   endDate?: string; // Ngày kết thúc / Hạn chót (YYYY-MM-DD)
   isDraft?: boolean; // Bản nháp (chỉ GV thấy, chưa giao cho HS)
