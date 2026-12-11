@@ -1,7 +1,7 @@
 
 import katex from 'katex';
 import React from 'react';
-import { BookNode, EcosystemApp, Student } from './types';
+import { BookNode, EcosystemApp, ResourceLink, Student } from './types';
 
 export const getSafeEnv = (key: string): string | undefined => {
   try {
@@ -294,6 +294,9 @@ export const isTaskAssignedToStudent = (task: any, student: any): boolean => {
 export const parseTaskMeta = (rawDescription: string) => {
   const raw = rawDescription || '';
   let requireHomework: boolean | undefined;
+  let examUrl: string | undefined;
+  let examTitle: string | undefined;
+  let requireExam: boolean | undefined;
   let minMaterialTime: number | undefined;
   let minFlashcardTime: number | undefined;
   let startDate: string | undefined;
@@ -308,6 +311,9 @@ export const parseTaskMeta = (rawDescription: string) => {
     try {
       const parsed = JSON.parse(metaMatch[1]);
       if (parsed.requireHomework !== undefined) requireHomework = parsed.requireHomework;
+      if (typeof parsed.examUrl === 'string') examUrl = parsed.examUrl.trim();
+      if (typeof parsed.examTitle === 'string') examTitle = parsed.examTitle.trim();
+      if (parsed.requireExam !== undefined) requireExam = Boolean(parsed.requireExam);
       if (parsed.minMaterialTime !== undefined) minMaterialTime = parsed.minMaterialTime;
       if (parsed.minFlashcardTime !== undefined) minFlashcardTime = parsed.minFlashcardTime;
       if (parsed.startDate !== undefined) startDate = parsed.startDate;
@@ -323,6 +329,9 @@ export const parseTaskMeta = (rawDescription: string) => {
   return {
     cleanDescription,
     requireHomework,
+    examUrl,
+    examTitle,
+    requireExam,
     minMaterialTime,
     minFlashcardTime,
     startDate,
@@ -883,6 +892,96 @@ export const getStudentExternalExamStats = (
     totalCorrect,
     totalQuestions,
     byLesson,
+  };
+};
+
+export const extractExternalExamIdFromUrl = (rawUrl?: string): string => {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return (parsed.searchParams.get('code') || parsed.searchParams.get('exam') || '').trim();
+  } catch {
+    return '';
+  }
+};
+
+export const findLessonEcosystemExamLinks = (
+  lessonNode?: BookNode | null,
+  apps?: EcosystemApp[]
+): ResourceLink[] => {
+  if (!lessonNode) return [];
+  const results: ResourceLink[] = [];
+  const seenUrls = new Set<string>();
+
+  const pushIfEcosystem = (id: string, title: string, url?: string) => {
+    const cleanUrl = (url || '').trim();
+    if (!cleanUrl || seenUrls.has(cleanUrl)) return;
+    if (isEcosystemAppUrl(cleanUrl, apps)) {
+      seenUrls.add(cleanUrl);
+      results.push({ id, title: title.trim() || 'Làm đề trên Giáo Án Số', url: cleanUrl });
+    }
+  };
+
+  if (Array.isArray(lessonNode.lessonResources)) {
+    lessonNode.lessonResources.forEach((r, idx) => {
+      pushIfEcosystem(r.id || `res_${idx}`, r.title || 'Đề luyện tập Giáo Án Số', r.url);
+    });
+  }
+
+  // Nếu link chính của bài học cũng là link đề thi Giáo Án Số (?code=... hoặc ?exam=...)
+  if (lessonNode.url && extractExternalExamIdFromUrl(lessonNode.url)) {
+    pushIfEcosystem(`main_${lessonNode.id}`, lessonNode.title || 'Đề luyện tập Giáo Án Số', lessonNode.url);
+  }
+
+  return results;
+};
+
+export const evaluateStudentExamTaskStatus = (
+  lessonId: string,
+  examUrl: string | undefined,
+  student: any,
+  externalExamRecords: ExternalExamRecord[],
+  requireExam: boolean
+) => {
+  const targetExamId = extractExternalExamIdFromUrl(examUrl);
+  const sId = student?.id ? String(student.id) : '';
+  const sCode = (student?.name || '').trim().toLowerCase();
+
+  const matching = (externalExamRecords || [])
+    .filter((r) => {
+      const matchStudent =
+        (sId && r.studentId && r.studentId === sId) ||
+        (sCode && r.studentCode && r.studentCode.trim().toLowerCase() === sCode);
+      if (!matchStudent) return false;
+      if (targetExamId) {
+        return r.examId === targetExamId || (r.lessonId === lessonId && Boolean(examUrl) && r.examUrl === examUrl);
+      }
+      return r.lessonId === lessonId;
+    })
+    .sort((a, b) => new Date(b.submittedAt || 0).getTime() - new Date(a.submittedAt || 0).getTime());
+
+  const attemptCount = matching.length;
+  const bestScore = attemptCount > 0 ? Math.max(...matching.map((m) => m.score)) : 0;
+  const latestRecord = matching[0] || null;
+  const latestScore = latestRecord ? latestRecord.score : 0;
+  const examCompleted = requireExam ? attemptCount > 0 : true;
+
+  let statusLabel = 'Không bắt buộc';
+  if (attemptCount > 0) {
+    statusLabel = `Đã làm (${bestScore.toFixed(1)}/10)`;
+  } else if (requireExam) {
+    statusLabel = 'Chưa làm bài';
+  }
+
+  return {
+    examRequired: Boolean(requireExam),
+    examId: targetExamId,
+    attemptCount,
+    bestScore: Math.round(bestScore * 100) / 100,
+    latestScore: Math.round(latestScore * 100) / 100,
+    latestRecord,
+    examCompleted,
+    statusLabel,
   };
 };
 
