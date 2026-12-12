@@ -183,3 +183,96 @@ export const verifySyncProof = (
 };
 
 export const getServerSupabase = () => createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+export interface BackfillTokenPayload {
+  purpose: 'admin_backfill';
+  iat: number;
+  exp: number;
+}
+
+export const verifyTeacherPassword = (rawPassword: unknown): boolean => {
+  if (typeof rawPassword !== 'string') return false;
+  const candidate = rawPassword.trim();
+  if (!candidate) return false;
+  const expected = (
+    process.env.TEACHER_PASSWORD ||
+    process.env.VITE_TEACHER_PASSWORD ||
+    '123'
+  ).trim();
+  const hashA = crypto.createHash('sha256').update(candidate).digest();
+  const hashB = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+};
+
+export const signBackfillToken = (ttlSeconds = 7200): { token: string; expiresAt: string } => {
+  const now = Math.floor(Date.now() / 1000);
+  const payload: BackfillTokenPayload = {
+    purpose: 'admin_backfill',
+    iat: now,
+    exp: now + ttlSeconds,
+  };
+  const encodedPayload = toBase64Url(JSON.stringify(payload));
+  const sig = crypto
+    .createHmac('sha256', getSsoSecret())
+    .update(encodedPayload)
+    .digest();
+  return {
+    token: `${encodedPayload}.${toBase64Url(sig)}`,
+    expiresAt: new Date((now + ttlSeconds) * 1000).toISOString(),
+  };
+};
+
+export const verifyBackfillToken = (token: string): BackfillTokenPayload | null => {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+
+  const [encodedPayload, encodedSig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', getSsoSecret())
+    .update(encodedPayload)
+    .digest();
+
+  let actualSig: Buffer;
+  try {
+    actualSig = fromBase64Url(encodedSig);
+  } catch {
+    return null;
+  }
+  if (actualSig.length !== expectedSig.length || !crypto.timingSafeEqual(actualSig, expectedSig)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(fromBase64Url(encodedPayload).toString('utf8')) as BackfillTokenPayload;
+    const now = Math.floor(Date.now() / 1000);
+    if (parsed.purpose !== 'admin_backfill' || !parsed.exp || parsed.exp < now) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
+const ALLOWED_ECOSYSTEM_ORIGINS = new Set([
+  'https://giaoanso.vercel.app',
+  'https://eduquizvn.vercel.app',
+  'https://hocvatly-thpt.vercel.app',
+]);
+
+export const isTrustedEcosystemOrigin = (originHeader?: string, hostHeader?: string): boolean => {
+  if (!originHeader || typeof originHeader !== 'string') return false;
+  try {
+    const parsed = new URL(originHeader.trim());
+    const origin = parsed.origin.toLowerCase();
+    if (ALLOWED_ECOSYSTEM_ORIGINS.has(origin)) return true;
+    if (hostHeader && parsed.host.toLowerCase() === hostHeader.trim().toLowerCase()) return true;
+    if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') return true;
+    if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.vercel.app')) return true;
+    return false;
+  } catch {
+    return false;
+  }
+};
+
