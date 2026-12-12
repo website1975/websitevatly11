@@ -3,7 +3,18 @@ import type { NextFunction, Request, Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generatePhysicsQuiz, parseGeminiErrorMessage } from './lib/quizGenerator.ts';
-import { getServerSupabase, signSsoToken, verifySsoToken, signSyncProof, verifySyncProof } from './lib/sso.ts';
+import {
+  getServerSupabase,
+  signSsoToken,
+  verifySsoToken,
+  signSyncProof,
+  verifySyncProof,
+  verifyTeacherPassword,
+  signBackfillToken,
+  verifyBackfillToken,
+  isTrustedEcosystemOrigin,
+} from './lib/sso.ts';
+import { runExternalExamBackfill } from './lib/backfillExternalExams.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,14 +23,27 @@ const PORT = Number(process.env.PORT || 3000);
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '10mb' }));
 
-  // CORS cho các endpoint SSO để WebApp vệ tinh (vd: eduquizvn.vercel.app) có thể xác thực chéo
-  app.use('/api/sso', (_req: Request, res: Response, next: NextFunction) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-    if (_req.method === 'OPTIONS') {
+  // CORS cho các endpoint SSO để WebApp vệ tinh (vd: eduquizvn.vercel.app, giaoanso.vercel.app) có thể xác thực chéo
+  app.use('/api/sso', (req: Request, res: Response, next: NextFunction) => {
+    const isAdminBackfillRoute =
+      req.path === '/backfill-token' || req.path === '/backfill-results';
+    if (isAdminBackfillRoute) {
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+      const host = typeof req.headers.host === 'string' ? req.headers.host : '';
+      if (origin && isTrustedEcosystemOrigin(origin, host)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+      }
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    } else {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
+    if (req.method === 'OPTIONS') {
       res.status(204).end();
       return;
     }
@@ -386,6 +410,65 @@ async function startServer() {
       res.json({ ok: true, message: 'Đã lưu kết quả bài làm vào Góc học tập!', record: recordPayload });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'Lỗi máy chủ khi lưu kết quả bài làm.' });
+    }
+  });
+
+  app.post('/api/sso/backfill-token', (req: Request, res: Response) => {
+    if (!verifyTeacherPassword(req.body?.teacherPassword)) {
+      res.status(401).json({ ok: false, error: 'Mật khẩu giáo viên không chính xác.' });
+      return;
+    }
+    const rawMinutes = Number(req.body?.ttlMinutes);
+    const ttlSeconds =
+      Number.isFinite(rawMinutes) && rawMinutes >= 5 && rawMinutes <= 1440
+        ? Math.round(rawMinutes * 60)
+        : 7200;
+    const { token, expiresAt } = signBackfillToken(ttlSeconds);
+    res.json({ ok: true, backfillToken: token, expiresAt });
+  });
+
+  app.post('/api/sso/backfill-results', async (req: Request, res: Response) => {
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const backfillToken =
+      typeof req.body?.backfillToken === 'string' ? req.body.backfillToken.trim() : bearerToken;
+
+    const isAuthorized =
+      Boolean(verifyBackfillToken(backfillToken)) ||
+      verifyTeacherPassword(req.body?.teacherPassword);
+
+    if (!isAuthorized) {
+      res.status(401).json({
+        ok: false,
+        error: 'Phiên đồng bộ không hợp lệ hoặc mật khẩu giáo viên không chính xác.',
+      });
+      return;
+    }
+
+    const rawResults = Array.isArray(req.body?.results) ? req.body.results : null;
+    if (!rawResults) {
+      res.status(400).json({ ok: false, error: 'Thiếu mảng results cần đồng bộ.' });
+      return;
+    }
+    if (rawResults.length > 5000) {
+      res.status(400).json({ ok: false, error: 'Mỗi lần gửi tối đa 5.000 bản ghi. Vui lòng chia nhỏ theo đợt.' });
+      return;
+    }
+
+    try {
+      const summary = await runExternalExamBackfill({
+        results: rawResults,
+        studentAccounts: Array.isArray(req.body?.studentAccounts) ? req.body.studentAccounts : undefined,
+        exams: Array.isArray(req.body?.exams) ? req.body.exams : undefined,
+        dryRun: Boolean(req.body?.dryRun),
+        defaultSourceApp: typeof req.body?.sourceApp === 'string' ? req.body.sourceApp : 'Giáo Án Số',
+      });
+      res.json(summary);
+    } catch (err: any) {
+      res.status(500).json({
+        ok: false,
+        error: err?.message || 'Lỗi máy chủ khi quét và đồng bộ kết quả bài làm.',
+      });
     }
   });
 
