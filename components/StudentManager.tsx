@@ -26,11 +26,13 @@ import {
   Layers,
   FileSpreadsheet,
   BrainCircuit,
-  Trophy
+  Trophy,
+  Database
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { Student, BookNode, LessonTask } from '../types';
 import { ConfirmModal, ToastNotification, ConfirmState, ToastState } from './CustomDialog';
+import GiaoAnSoBackfillModal from './GiaoAnSoBackfillModal';
 import {
   extractClassCode,
   isTaskAssignedToStudent,
@@ -129,6 +131,7 @@ const StudentManager: React.FC<StudentManagerProps> = ({
   const [selectedStudentDetail, setSelectedStudentDetail] = useState<StudentProgressSummary | null>(null);
   const [detailFilter, setDetailFilter] = useState<'all' | 'completed' | 'incomplete'>('all');
   const [deletingExamRecordId, setDeletingExamRecordId] = useState<string | null>(null);
+  const [showBackfillModal, setShowBackfillModal] = useState(false);
 
   // Account Management States
   const [showAddForm, setShowAddForm] = useState(false);
@@ -937,6 +940,16 @@ const StudentManager: React.FC<StudentManagerProps> = ({
                   <span>Danh sách Học sinh ({students.length})</span>
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setShowBackfillModal(true)}
+                className="px-3 py-1.5 bg-sky-500/20 hover:bg-sky-500/35 text-sky-100 hover:text-white rounded-xl transition-all border border-sky-400/30 text-xs font-black uppercase tracking-wider flex items-center gap-1.5"
+                title="Quét & đồng bộ kết quả các đề cũ từ Giáo Án Số về Web Học Tập"
+              >
+                <Database size={14} />
+                <span className="hidden sm:inline">Đồng bộ KQ cũ</span>
+              </button>
 
               <button
                 type="button"
@@ -1843,6 +1856,17 @@ const StudentManager: React.FC<StudentManagerProps> = ({
               </div>
             </form>
           </div>
+        )}
+
+        {/* MODAL QUÉT & ĐỒNG BỘ KQ CŨ TỪ GIÁO ÁN SỐ */}
+        {showBackfillModal && (
+          <GiaoAnSoBackfillModal
+            onClose={() => setShowBackfillModal(false)}
+            onSynced={() => {
+              fetchData();
+              showToast('Đã đồng bộ kết quả cũ từ Giáo Án Số thành công!', 'success');
+            }}
+          />
         )}
 
         {/* DIALOGS */}
